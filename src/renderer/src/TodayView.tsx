@@ -70,6 +70,8 @@ export interface TodayViewProps {
   onConnectGoogle?: () => Promise<void>
   onReconnectConnection?: (id: string) => Promise<void>
   onCancelSignIn?: () => void
+  /** Checks and saves a Canvas calendar feed link, then syncs it. */
+  onConnectCanvas?: (link: string) => Promise<void>
   onSyncConnections?: () => Promise<void>
   /** Adds made-up events to try things out. Only passed while developing. */
   onAddSampleCalendar?: () => void
@@ -316,6 +318,20 @@ const DayEmpty: React.FC<{ inboxCount?: number; onNewTask?: () => void }> = ({
   </div>
 )
 
+/** "due 23:59" on the day it's due, otherwise "due Fri 4 Dec, 23:59". */
+const dueLabel = (task: Task): string | null => {
+  if (!task.dueDay) return null
+  const time = task.dueMin != null ? fmt(task.dueMin) : null
+  if (task.dueDay === task.day) return time ? `due ${time}` : 'due'
+  const [y, m, d] = task.dueDay.split('-').map(Number)
+  const date = new Date(y, m - 1, d).toLocaleDateString(undefined, {
+    weekday: 'short',
+    day: 'numeric',
+    month: 'short'
+  })
+  return time ? `due ${date}, ${time}` : `due ${date}`
+}
+
 const TaskRow: React.FC<{
   task: Task
   now?: boolean
@@ -336,6 +352,7 @@ const TaskRow: React.FC<{
       : null
   const meta = [
     [dayLabel, time].filter(Boolean).join(', ') || null,
+    task.done ? null : dueLabel(task),
     task.project ?? (task.source ? `from ${task.source}` : null)
   ].filter(Boolean) as string[]
 
@@ -394,13 +411,12 @@ const TaskRow: React.FC<{
               color: t.text4
             }}
           >
-            <span style={now ? { color: t.textMax } : undefined}>{meta[0]}</span>
-            {meta[1] && (
-              <>
-                <span>·</span>
-                <span>{meta[1]}</span>
-              </>
-            )}
+            {meta.map((item, i) => (
+              <React.Fragment key={i}>
+                {i > 0 && <span>·</span>}
+                <span style={i === 0 && now ? { color: t.textMax } : undefined}>{item}</span>
+              </React.Fragment>
+            ))}
           </div>
         )}
       </div>
@@ -918,6 +934,7 @@ export const TodayView: React.FC<TodayViewProps> = ({
   onConnectGoogle,
   onReconnectConnection,
   onCancelSignIn,
+  onConnectCanvas,
   onSyncConnections,
   onAddSampleCalendar,
   done: doneTasks = [],
@@ -1050,6 +1067,11 @@ export const TodayView: React.FC<TodayViewProps> = ({
     [...tasks, ...overdue, ...upcoming, ...week, ...doneTasks, ...results].find(
       (item) => item.id === id
     )
+
+  // The open task's page online (such as its Canvas assignment), when it has one.
+  // Only https links, since the browser opens them.
+  const editingUrl = editingId ? findAnyTask(editingId)?.url : undefined
+  const safeEditingUrl = editingUrl?.startsWith('https://') ? editingUrl : undefined
 
   /** Clicking a task row opens it in the form for editing */
   const onOpenTask = (id: string): void => {
@@ -1288,6 +1310,21 @@ export const TodayView: React.FC<TodayViewProps> = ({
                   rows={3}
                   style={{ ...fieldStyle, borderBottom: 'none', resize: 'vertical' }}
                 />
+                {safeEditingUrl && (
+                  <a
+                    href={safeEditingUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    style={{
+                      display: 'block',
+                      margin: '2px 0 12px',
+                      font: `400 11px ${t.mono}`,
+                      color: t.text4
+                    }}
+                  >
+                    Open in Canvas ↗
+                  </a>
+                )}
                 {error && (
                   <div
                     style={{ margin: '4px 0 10px', font: `400 11px ${t.mono}`, color: '#e5484d' }}
@@ -1387,6 +1424,7 @@ export const TodayView: React.FC<TodayViewProps> = ({
               onConnectGoogle={onConnectGoogle}
               onReconnect={onReconnectConnection}
               onCancelSignIn={onCancelSignIn}
+              onConnectCanvas={onConnectCanvas}
               onSync={onSyncConnections}
               onAddSample={onAddSampleCalendar}
             />

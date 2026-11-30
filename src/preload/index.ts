@@ -22,7 +22,8 @@ const api = {
   syncConnections: () => ipcRenderer.invoke('connections:sync'),
   connectGoogle: () => ipcRenderer.invoke('google:connect'),
   reconnectGoogle: (id: string) => ipcRenderer.invoke('google:reconnect', id),
-  cancelGoogleSignIn: () => ipcRenderer.invoke('google:cancel')
+  cancelGoogleSignIn: () => ipcRenderer.invoke('google:cancel'),
+  connectCanvas: (link: string) => ipcRenderer.invoke('canvas:connect', link)
 }
 
 // Use `contextBridge` APIs to expose Electron APIs to

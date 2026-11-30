@@ -29,6 +29,8 @@ declare global {
       reconnectGoogle: (id: string) => Promise<void>
       /** Stops a sign-in that is waiting for the browser. */
       cancelGoogleSignIn: () => Promise<void>
+      /** Checks and saves a Canvas calendar feed link, then syncs it. */
+      connectCanvas: (link: string) => Promise<void>
     }
   }
 }

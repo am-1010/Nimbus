@@ -68,8 +68,12 @@ function App(): React.JSX.Element {
   // Fetches the latest events from Google, then shows them. Errors are saved on
   // the connection and shown on the COnnections page.
   const syncCalendars = useCallback(
-    (): Promise<void> => window.api.syncConnections().then(loadCalendars),
-    [loadCalendars]
+    (): Promise<void> =>
+      window.api
+        .syncConnections()
+        .then(() => Promise.all([load(), loadCalendars()]))
+        .then(() => undefined),
+    [load, loadCalendars]
   )
 
   const searchTasks = useCallback((query: string) => window.api.searchTasks(query), [])
@@ -84,17 +88,14 @@ function App(): React.JSX.Element {
   }, [loadCalendars])
 
   // Syncs at startup and every 15 minutes while the app is open. Reads
-  // loadCalendars through a ref, so moving to another week doesn't sync again.
-  const loadCalendarsRef = useRef(loadCalendars)
+  // syncCalendars through a ref, so moving to another week doesn't sync again.
+  const syncCalendarsRef = useRef(syncCalendars)
   useEffect(() => {
-    loadCalendarsRef.current = loadCalendars
-  }, [loadCalendars])
+    syncCalendarsRef.current = syncCalendars
+  }, [syncCalendars])
   useEffect(() => {
     const sync = (): void => {
-      window.api
-        .syncConnections()
-        .then(() => loadCalendarsRef.current())
-        .catch((err) => console.error('Failed to sync calendars', err))
+      syncCalendarsRef.current().catch((err) => console.error('Failed to sync calendars', err))
     }
     sync()
     const id = setInterval(sync, 15 * 60_000)
@@ -129,6 +130,12 @@ function App(): React.JSX.Element {
       onReconnectConnection={(id) => window.api.reconnectGoogle(id).then(loadCalendars)}
       onCancelSignIn={() => void window.api.cancelGoogleSignIn()}
       onSyncConnections={syncCalendars}
+      onConnectCanvas={(link) =>
+        window.api
+          .connectCanvas(link)
+          .then(() => Promise.all([load(), loadCalendars()]))
+          .then(() => undefined)
+      }
       onAddSampleCalendar={
         // The Sample calendar only exists while developing (npm run dev).
         import.meta.env.DEV

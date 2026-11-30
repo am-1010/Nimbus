@@ -1,4 +1,5 @@
 import { BrowserWindow, app, safeStorage, shell } from 'electron'
+import * as canvas from './canvas'
 import { eventStore } from './db'
 import * as google from './google'
 
@@ -19,6 +20,12 @@ function client(): google.GoogleClient {
 }
 
 const encrypt = (token: string): Buffer => safeStorage.encryptString(token)
+
+/** Local calendar day as 'YYYY-MM-DD'. */
+const today = (): string => {
+  const d = new Date()
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
 
 /** The saved refresh token. A missing or unreadable one counts as signed out. */
 function refreshTokenOf(id: string): string {
@@ -110,16 +117,48 @@ export async function reconnectGoogle(id: string): Promise<void> {
   await syncGoogle(id)
 }
 
+/** Copies one Canvas feed into the app. Failures are saved for the Connections page. */
+async function syncCanvas(id: string): Promise<void> {
+  try {
+    const secret = eventStore.getSecret(id)
+    if (!secret) throw new Error('The feed link is missing. Remove Canvas and connect it again.')
+    const feed = await canvas.fetchFeed(new URL(safeStorage.decryptString(secret)))
+    const { tasks, events } = canvas.fromFeed(feed)
+    eventStore.syncTasks(id, tasks, today())
+    eventStore.syncEvents(id, 'canvas', events)
+  } catch (err) {
+    eventStore.setSyncError(id, err instanceof Error ? err.message : String(err))
+  }
+}
+
+/**
+ * Connects a Canvas calendar feed and syncs it. The link is checked first, so a
+ * wrong one is turned down rather than saved. It works like a password, so it is
+ * kept encrypted. Connecting the same school again replaces its link.
+ */
+export async function connectCanvas(link: string): Promise<void> {
+  const url = canvas.feedUrl(link)
+  await canvas.fetchFeed(url)
+  const name = url.hostname
+  const existing = eventStore
+    .listConnections()
+    .find((c) => c.provider === 'canvas' && c.name === name)
+  const secret = encrypt(url.href)
+  const id = existing?.id ?? eventStore.addConnection({ provider: 'canvas', name, secret })
+  if (existing) eventStore.setSecret(id, secret)
+  await syncCanvas(id)
+}
+
+const syncers: Partial<Record<string, (id: string) => Promise<void>>> = {
+  google: syncGoogle,
+  canvas: syncCanvas
+}
+
 let running: Promise<void> | undefined
 
-/** Syncs every Google connection. Calls made while one is running share it. */
+/** Syncs every connection that can sync. Calls made while one is running share it. */
 export function syncAll(): Promise<void> {
-  running ??= Promise.all(
-    eventStore
-      .listConnections()
-      .filter((c) => c.provider === 'google')
-      .map((c) => syncGoogle(c.id))
-  )
+  running ??= Promise.all(eventStore.listConnections().map((c) => syncers[c.provider]?.(c.id)))
     .then(() => undefined)
     .finally(() => {
       running = undefined

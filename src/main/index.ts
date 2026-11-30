@@ -18,6 +18,7 @@ import {
 import { addSampleCalendar } from './sampleCalendar'
 import {
   cancelGoogleSignIn,
+  connectCanvas,
   connectGoogle,
   reconnectGoogle,
   removeConnection,
@@ -95,6 +96,7 @@ app.whenReady().then(() => {
   ipcMain.handle('google:connect', () => connectGoogle())
   ipcMain.handle('google:reconnect', (_event, id: string) => reconnectGoogle(id))
   ipcMain.handle('google:cancel', () => cancelGoogleSignIn())
+  ipcMain.handle('canvas:connect', (_event, link: string) => connectCanvas(link))
   // Made-up events for trying the app out. Only while developing (npm run dev).
   if (is.dev) ipcMain.handle('connections:sample', () => addSampleCalendar(eventStore))
 

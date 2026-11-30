@@ -25,6 +25,9 @@ interface TaskRow {
   end_min: number | null
   done_at: number | null
   notes: string | null
+  due_day: string | null
+  due_min: number | null
+  url: string | null
 }
 
 function toTask(r: TaskRow): Task {
@@ -38,7 +41,10 @@ function toTask(r: TaskRow): Task {
     start: r.start_min ?? undefined,
     end: r.end_min ?? undefined,
     done: r.done_at != null,
-    doneAt: r.done_at ?? undefined
+    doneAt: r.done_at ?? undefined,
+    dueDay: r.due_day ?? undefined,
+    dueMin: r.due_min ?? undefined,
+    url: r.url ?? undefined
   }
 }
 
@@ -106,6 +112,23 @@ export function openTaskStore(db: Database.Database): TaskStore {
         );
         CREATE INDEX event_start_ms ON event(start_ms);
         CREATE INDEX event_start_day ON event(start_day);
+      `),
+    // v4: tasks that come from a connection, such as Canvas assigments. They keep
+    // the connection's id for them so the next sync updates them instead of adding
+    // them again. `dismissed` remembers the ones deleted in the app, so they stay deleted.
+    () =>
+      db.exec(`
+        ALTER TABLE task ADD COLUMN connection_id TEXT;
+        ALTER TABLE task ADD COLUMN external_id TEXT;
+        ALTER TABLE task ADD COLUMN due_day TEXT;
+        ALTER TABLE task ADD COLUMN due_min INTEGER;
+        ALTER TABLE task ADD COLUMN url TEXT;
+        CREATE UNIQUE INDEX task_external ON task(connection_id, external_id);
+        CREATE TABLE dismissed (
+          connection_id TEXT NOT NULL,
+          external_id TEXT NOT NULL,
+          PRIMARY KEY (connection_id, external_id)
+        );
       `)
   ]
 
@@ -234,7 +257,14 @@ export function openTaskStore(db: Database.Database): TaskStore {
     },
 
     deleteTask(id: string): void {
-      db.prepare('DELETE FROM task WHERE id = ?').run(id)
+      db.transaction(() => {
+        db.prepare(
+          `INSERT OR IGNORE INTO dismissed (connection_id, external_id)
+            SELECT connection_id, external_id FROM task
+              WHERE id = ? AND connection_id IS NOT NULL AND external_id IS NOT NULL`
+        ).run(id)
+        db.prepare('DELETE FROM task WHERE id = ?').run(id)
+      })()
     }
   }
 }

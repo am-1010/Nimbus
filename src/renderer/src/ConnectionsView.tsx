@@ -20,7 +20,7 @@ const PROVIDERS: { provider: Provider; name: string; blurb: string; status: stri
   {
     provider: 'canvas',
     name: 'Canvas',
-    blurb: 'Assignments and due dates from your school, as tasks.',
+    blurb: 'Assignments as tasks on their due dates, and course events on your timelines.',
     status: 'Soon'
   }
 ]
@@ -50,6 +50,14 @@ const errorText = (err: unknown): string =>
   )
 
 const errorColor = '#d98b8b'
+
+/** "12 assignments · 3 events": what a connection brought in. */
+const countsLabel = (connection: Connection): string => {
+  const plural = (n: number, word: string): string => `${n} ${word}${n === 1 ? '' : 's'}`
+  const parts = [plural(connection.eventCount, 'event')]
+  if (connection.provider === 'canvas') parts.unshift(plural(connection.taskCount, 'assignment'))
+  return parts.join(' · ')
+}
 
 const card: CSSProperties = {
   display: 'flex',
@@ -84,6 +92,8 @@ export const ConnectionsView: FC<{
   onCancelSignIn?: () => void
   /** Fetches the latest events now. */
   onSync?: () => Promise<void>
+  /** Checks and saves a Canvas calendar feed link, then syncs it. */
+  onConnectCanvas?: (link: string) => Promise<void>
   /** Only passed while developing. */
   onAddSample?: () => void
 }> = ({
@@ -93,17 +103,25 @@ export const ConnectionsView: FC<{
   onReconnect,
   onCancelSignIn,
   onSync,
+  onConnectCanvas,
   onAddSample
 }) => {
-  // What is running: a sign-in (waiting for the browser) or a sync.
-  const [busy, setBusy] = useState<'sign-in' | 'sync' | null>(null)
+  // What is running: a sign-in (waiting for the browser), a sync, or a Canvas link check.
+  const [busy, setBusy] = useState<'sign-in' | 'sync' | 'canvas' | null>(null)
   const [error, setError] = useState<string | null>(null)
+  // The Canvas feed link being pasted in, while its box is open.
+  const [canvasLink, setCanvasLink] = useState<string | null>(null)
 
-  const run = (kind: 'sign-in' | 'sync', action?: () => Promise<void>): void => {
+  const run = (
+    kind: 'sign-in' | 'sync' | 'canvas',
+    action?: () => Promise<void>,
+    onDone?: () => void
+  ): void => {
     if (!action) return
     setBusy(kind)
     setError(null)
     action()
+      .then(onDone)
       .catch((err) => {
         const message = errorText(err)
         if (message !== 'Sign-in cancelled.') setError(message)
@@ -146,8 +164,8 @@ export const ConnectionsView: FC<{
                   <div style={{ flex: 1, minWidth: 0 }}>
                     <div style={{ fontSize: 15, color: t.text2 }}>{connection.name}</div>
                     <div style={{ marginTop: 5, font: `400 11px ${t.mono}`, color: t.text4 }}>
-                      {PROVIDER_NAMES[connection.provider]} · {connection.eventCount}{' '}
-                      {connection.eventCount === 1 ? 'event' : 'events'} · {syncedLabel(connection)}
+                      {PROVIDER_NAMES[connection.provider]} · {countsLabel(connection)} ·{' '}
+                      {syncedLabel(connection)}
                     </div>
                     {connection.lastError && (
                       <div style={{ marginTop: 5, fontSize: 13, color: errorColor }}>
@@ -164,7 +182,7 @@ export const ConnectionsView: FC<{
                       Reconnect
                     </button>
                   )}
-                  {isGoogle && onSync && (
+                  {(isGoogle || connection.provider === 'canvas') && onSync && (
                     <button
                       disabled={busy != null}
                       onClick={() => run('sync', onSync)}
@@ -178,7 +196,9 @@ export const ConnectionsView: FC<{
                     title={
                       isGoogle
                         ? 'Removes it from this app and signs the app out of Google. Nothing changes in your Google calendar.'
-                        : 'Removes it from this app. Nothing changes in the calendar itself.'
+                        : connection.provider === 'canvas'
+                          ? 'Removes it and its unfinished assignments from this app. Finished ones stay in Done. Nothing changes in Canvas.'
+                          : 'Removes it from this app. Nothing changes in the calendar itself.'
                     }
                     style={smallButton}
                   >
@@ -207,12 +227,85 @@ export const ConnectionsView: FC<{
               >
                 Connect
               </button>
+            ) : provider === 'canvas' && onConnectCanvas ? (
+              canvasLink == null && (
+                <button
+                  disabled={busy != null}
+                  onClick={() => setCanvasLink('')}
+                  style={{ ...smallButton, opacity: busy ? 0.5 : 1 }}
+                >
+                  Connect
+                </button>
+              )
             ) : (
               <div style={{ ...eyebrow, flex: 'none', color: t.text6 }}>{status}</div>
             )}
           </div>
         ))}
       </div>
+
+      {canvasLink != null && onConnectCanvas && (
+        <div style={{ ...card, display: 'block', marginTop: 6 }}>
+          <div style={{ fontSize: 13.5, color: t.text3, lineHeight: 1.55 }}>
+            In Canvas, open <b>Calendar</b>, then click <b>Calendar Feed</b> at the bottom right and
+            copy the link. Paste it here. It works like a password, so the app keeps it encrypted on
+            this Mac. Don&apos;t share it anywhere else.
+          </div>
+          <div style={{ display: 'flex', gap: 8, marginTop: 12 }}>
+            <input
+              autoFocus
+              value={canvasLink}
+              onChange={(e) => setCanvasLink(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && canvasLink.trim() && busy == null)
+                  run(
+                    'canvas',
+                    () => onConnectCanvas(canvasLink),
+                    () => setCanvasLink(null)
+                  )
+              }}
+              placeholder="https://…/feeds/calendars/user_….ics"
+              aria-label="Canvas calendar feed link"
+              spellCheck={false}
+              autoComplete="off"
+              style={{
+                flex: 1,
+                minWidth: 0,
+                padding: '7px 10px',
+                border: 'none',
+                borderRadius: 7,
+                background: t.control,
+                color: t.text2,
+                font: `400 12px ${t.mono}`,
+                outline: 'none'
+              }}
+            />
+            <button
+              disabled={busy != null || !canvasLink.trim()}
+              onClick={() =>
+                run(
+                  'canvas',
+                  () => onConnectCanvas(canvasLink),
+                  () => setCanvasLink(null)
+                )
+              }
+              style={{ ...smallButton, opacity: busy || !canvasLink.trim() ? 0.5 : 1 }}
+            >
+              {busy === 'canvas' ? 'Checking…' : 'Connect'}
+            </button>
+            <button
+              disabled={busy === 'canvas'}
+              onClick={() => {
+                setCanvasLink(null)
+                setError(null)
+              }}
+              style={smallButton}
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
 
       {onAddSample && (
         <div style={{ marginTop: 26 }}>

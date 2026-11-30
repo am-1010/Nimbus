@@ -1,13 +1,14 @@
 import Database from 'better-sqlite3'
 import { beforeEach, describe, expect, it } from 'vitest'
-import { openEventStore, type EventStore, type SyncedEvent } from './eventStore'
-import { openTaskStore } from './taskStore'
+import { openEventStore, type EventStore, type SyncedEvent, type SyncedTask } from './eventStore'
+import { openTaskStore, type TaskStore } from './taskStore'
 
 // A fresh in-memory database for every test. The task store makes the tables.
 let store: EventStore
+let tasks: TaskStore
 beforeEach(() => {
   const db = new Database(':memory:')
-  openTaskStore(db)
+  tasks = openTaskStore(db)
   store = openEventStore(db)
 })
 
@@ -37,7 +38,8 @@ describe('connections', () => {
       name: 'Work',
       lastSyncedAt: expect.any(Number),
       lastError: undefined,
-      eventCount: 1
+      eventCount: 1,
+      taskCount: 0
     })
     expect(store.getSecret(id)?.toString()).toBe('s')
   })
@@ -159,5 +161,99 @@ describe('getEventsForRange', () => {
       ['Trip', '2026-11-22', undefined],
       ['Trip', '2026-11-23', undefined]
     ])
+  })
+})
+
+describe('syncTasks', () => {
+  const essay: SyncedTask = {
+    externalId: 'event-assignment-1',
+    title: 'Essay 2',
+    course: 'ENGL 101',
+    dueDay: '2026-12-04',
+    dueMin: 1439,
+    url: 'https://school.instructure.com/courses/1/assignments/1'
+  }
+  let id: string
+  beforeEach(() => {
+    id = store.addConnection({ provider: 'canvas', name: 'Canvas' })
+  })
+  const all = (): ReturnType<TaskStore['getTasksForRange']> =>
+    tasks.getTasksForRange('2026-01-01', '2026-12-31')
+
+  it('adds each one on its due day, with its course and link', () => {
+    store.syncTasks(id, [essay], '2026-11-30')
+
+    expect(all()).toEqual([
+      expect.objectContaining({
+        title: 'Essay 2',
+        project: 'ENGL 101',
+        source: 'canvas',
+        day: '2026-12-04',
+        dueDay: '2026-12-04',
+        dueMin: 1439,
+        url: essay.url,
+        done: false
+      })
+    ])
+    expect(store.listConnections()[0].taskCount).toBe(1)
+  })
+
+  it('follows a new due date, unless the task was moved to another day', () => {
+    const lab = { ...essay, externalId: 'event-assignment-2', title: 'Lab 5' }
+    store.syncTasks(id, [essay, lab], '2026-11-30')
+    const moved = all().find((t) => t.title === 'Lab 5')!
+    tasks.updateTask(moved.id, { title: 'Lab 5', day: '2026-12-01' })
+
+    store.syncTasks(
+      id,
+      [
+        { ...essay, title: 'Essay 2 (final)', dueDay: '2026-12-07' },
+        { ...lab, dueDay: '2026-12-08' }
+      ],
+      '2026-11-30'
+    )
+
+    expect(all().map((t) => [t.title, t.day, t.dueDay])).toEqual([
+      ['Lab 5', '2026-12-01', '2026-12-08'],
+      ['Essay 2 (final)', '2026-12-07', '2026-12-07']
+    ])
+  })
+
+  it('keeps a tick, and keeps a deleted one deleted', () => {
+    const lab = { ...essay, externalId: 'event-assignment-2', title: 'Lab 5' }
+    store.syncTasks(id, [essay, lab], '2026-11-30')
+    const [first, second] = all()
+    tasks.toggleTask(first.id)
+    tasks.deleteTask(second.id)
+
+    store.syncTasks(id, [essay, lab], '2026-11-30')
+
+    expect(all().map((t) => [t.title, t.done])).toEqual([[first.title, true]])
+  })
+
+  it('removes open ones no longer sent that are not due yet, and keeps past or done ones', () => {
+    const past = {
+      ...essay,
+      externalId: 'event-assignment-3',
+      title: 'Old quiz',
+      dueDay: '2026-11-20'
+    }
+    const done = { ...essay, externalId: 'event-assignment-4', title: 'Handed in' }
+    store.syncTasks(id, [essay, past, done], '2026-11-30')
+    tasks.toggleTask(all().find((t) => t.title === 'Handed in')!.id)
+
+    store.syncTasks(id, [], '2026-11-30')
+
+    expect(all().map((t) => t.title)).toEqual(['Old quiz', 'Handed in'])
+  })
+
+  it('removing the connection removes its open tasks and keeps finished ones', () => {
+    const done = { ...essay, externalId: 'event-assignment-4', title: 'Handed in' }
+    store.syncTasks(id, [essay, done], '2026-11-30')
+    tasks.toggleTask(all().find((t) => t.title === 'Handed in')!.id)
+
+    store.removeConnection(id)
+
+    expect(all().map((t) => t.title)).toEqual(['Handed in'])
   })
 })

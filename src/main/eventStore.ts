@@ -24,6 +24,19 @@ export interface SyncedEvent {
   endDay?: string
 }
 
+/** A task a provider hands over, such as a Canvas assignment */
+export interface SyncedTask {
+  /** The provider's id for it, so the next sync updates the same task. */
+  externalId: string
+  title: string
+  /** Shown as the task's project, such as the course name. */
+  course?: string
+  /** The local day it is due ('YYYY-MM-DD'), and the time if it has one. */
+  dueDay: string
+  dueMin?: number
+  url?: string
+}
+
 export interface EventStore {
   listConnections(): Connection[]
   addConnection(input: { provider: Provider; name: string; secret?: Buffer }): string
@@ -36,6 +49,14 @@ export interface EventStore {
   syncEvents(connectionId: string, calendarId: string, events: SyncedEvent[]): void
   /** Drops the events of any calendar of this connection not in `calendarIds`. */
   keepCalendars(connectionId: string, calendarIds: string[]): void
+  /**
+   * Brings this connection's tasks up to date with `tasks`. New ones go on their
+   * due day. Ticks, notes and times set in the app are kept, and so is a day the
+   * task was moved to. Ones deleted in the app stay deleted. A task that is no
+   * longer sent is removed if it is still open and not yet due (`today` or
+   * later); past ones are kept, since feeds stop sending old items.
+   */
+  syncTasks(connectionId: string, tasks: SyncedTask[], today: string): void
   /** Records why a sync failed, so the Connections page can say so. */
   setSyncError(connectionId: string, message: string): void
   /** Events that touch any day from `from` to `to`, both included ('YYYY-MM-DD'). */
@@ -49,6 +70,7 @@ interface ConnectionRow {
   last_synced_at: number | null
   last_error: string | null
   event_count: number
+  task_count: number
 }
 
 interface EventRow {
@@ -115,7 +137,8 @@ export function openEventStore(db: Database.Database): EventStore {
       const rows = db
         .prepare(
           `SELECT c.id, c.provider, c.name, c.last_synced_at, c.last_error,
-                  (SELECT COUNT(*) FROM event e WHERE e.connection_id = c.id) AS event_count
+                  (SELECT COUNT(*) FROM event e WHERE e.connection_id = c.id) AS event_count,
+                  (SELECT COUNT(*) FROM task t WHERE t.connection_id = c.id) AS task_count
              FROM connection c
              ORDER BY c.created_at`
         )
@@ -126,7 +149,8 @@ export function openEventStore(db: Database.Database): EventStore {
         name: r.name,
         lastSyncedAt: r.last_synced_at ?? undefined,
         lastError: r.last_error ?? undefined,
-        eventCount: r.event_count
+        eventCount: r.event_count,
+        taskCount: r.task_count
       }))
     },
 
@@ -141,6 +165,11 @@ export function openEventStore(db: Database.Database): EventStore {
 
     removeConnection(id: string): void {
       db.transaction(() => {
+        db.prepare('DELETE FROM task WHERE connection_id = ? AND done_at IS NULL').run(id)
+        db.prepare(
+          'UPDATE task SET connection_id = NULL, external_id = NULL WHERE connection_id = ?'
+        ).run(id)
+        db.prepare('DELETE FROM dismissed WHERE connection_id = ?').run(id)
         db.prepare('DELETE FROM event WHERE connection_id = ?').run(id)
         db.prepare('DELETE FROM connection WHERE id = ?').run(id)
       })()
@@ -208,6 +237,54 @@ export function openEventStore(db: Database.Database): EventStore {
       const remove = db.prepare('DELETE FROM event WHERE connection_id = ? AND calendar_id = ?')
       for (const row of stored)
         if (!keep.has(row.calendar_id)) remove.run(connectionId, row.calendar_id)
+    },
+
+    syncTasks(connectionId: string, tasks: SyncedTask[], today: string): void {
+      const find = db.prepare('SELECT id FROM task WHERE connection_id = ? AND external_id = ?')
+      const dismissed = db.prepare(
+        `SELECT 1 FROM dismissed WHERE connection_id = ? AND external_id = ?`
+      )
+      const insert = db.prepare(
+        `INSERT INTO task (id, title, project, source, day, due_day, due_min, url,
+                           connection_id, external_id)
+            VALUES (@id, @title, @course, 'canvas', @dueDay, @dueDay, @dueMin, @url, 
+                    @connectionId, @externalId)`
+      )
+      // An open task still on its old due day follows the new due date; one moved
+      // to another day, or already done, stays where it is.
+      const update = db.prepare(
+        `UPDATE task SET
+           title = @title, project = @course, url = @url, 
+           day = CASE WHEN done_at IS NULL AND day IS due_day THEN @dueDay ELSE day END,
+           due_day = @dueDay, due_min = @dueMin
+         WHERE id = @id`
+      )
+      db.transaction(() => {
+        for (const task of tasks) {
+          if (dismissed.get(connectionId, task.externalId)) continue
+          const values = {
+            connectionId,
+            externalId: task.externalId,
+            title: task.title,
+            course: task.course ?? null,
+            dueDay: task.dueDay,
+            dueMin: task.dueMin ?? null,
+            url: task.url ?? null
+          }
+          const existing = find.get(connectionId, task.externalId) as { id: string } | undefined
+          if (existing) update.run({ ...values, id: existing.id })
+          else insert.run({ ...values, id: randomUUID() })
+        }
+        const keep = new Set(tasks.map((t) => t.externalId))
+        const stored = db
+          .prepare(
+            `SELECT id, external_id FROM task
+            WHERE connection_id = ? AND done_at IS NULL AND due_day >= ?`
+          )
+          .all(connectionId, today) as { id: string; external_id: string }[]
+        const remove = db.prepare('DELETE FROM task WHERE id = ?')
+        for (const row of stored) if (!keep.has(row.external_id)) remove.run(row.id)
+      })()
     },
 
     setSyncError(connectionId: string, message: string): void {
