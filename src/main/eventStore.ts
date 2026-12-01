@@ -37,6 +37,14 @@ export interface SyncedTask {
   url?: string
 }
 
+/** What a connection remmebers between syncs, kept as JSON in its `settings` column. */
+export interface ConnectionSettings {
+  /** Google: copy open tasks with a time to the app's own calendar. */
+  tasksInGoogle?: boolean
+  /** Google: the id of that calendar, once it has been made. */
+  appCalendarId?: string
+}
+
 export interface EventStore {
   listConnections(): Connection[]
   addConnection(input: { provider: Provider; name: string; secret?: Buffer }): string
@@ -45,6 +53,9 @@ export interface EventStore {
   getSecret(id: string): Buffer | undefined
   /** Replaces the connection's password or token, such as after signing in again. */
   setSecret(id: string, secret: Buffer): void
+  getSettings(id: string): ConnectionSettings
+  /** Changes some settings and keeps the rest. */
+  updateSettings(id: string, changes: ConnectionSettings): void
   /** Makes `calendarId` of this connection hold exactly `events`, and records the sync. */
   syncEvents(connectionId: string, calendarId: string, events: SyncedEvent[]): void
   /** Drops the events of any calendar of this connection not in `calendarIds`. */
@@ -57,6 +68,12 @@ export interface EventStore {
    * later); past ones are kept, since feeds stop sending old items.
    */
   syncTasks(connectionId: string, tasks: SyncedTask[], today: string): void
+  /**
+   * The provider's ids of everything the `provider` connections brought in:
+   * events, tasks, and tasks deleted in the app. Used to skip copies of them in
+   * other calendars, such as a Canvas feed that Google Calendar is subscribed to.
+   */
+  externalIdsOf(provider: Provider): Set<string>
   /** Records why a sync failed, so the Connections page can say so. */
   setSyncError(connectionId: string, message: string): void
   /** Events that touch any day from `from` to `to`, both included ('YYYY-MM-DD'). */
@@ -69,6 +86,7 @@ interface ConnectionRow {
   name: string
   last_synced_at: number | null
   last_error: string | null
+  settings: string | null
   event_count: number
   task_count: number
 }
@@ -86,6 +104,9 @@ interface EventRow {
 }
 
 const DAY_MIN = 24 * 60
+
+const parseSettings = (json: string | null): ConnectionSettings =>
+  json ? (JSON.parse(json) as ConnectionSettings) : {}
 
 /** Local calendar day as 'YYYY-MM-DD'. */
 const dayKey = (d: Date): string =>
@@ -132,11 +153,17 @@ function toEvents(r: EventRow, from: string, to: string): CalendarEvent[] {
  * taskStore.ts, so open the task store on `db` first.
  */
 export function openEventStore(db: Database.Database): EventStore {
+  function settingsOf(id: string): ConnectionSettings {
+    const row = db.prepare('SELECT settings FROM connection WHERE id = ?').get(id) as
+      { settings: string | null } | undefined
+    return parseSettings(row?.settings ?? null)
+  }
+
   return {
     listConnections(): Connection[] {
       const rows = db
         .prepare(
-          `SELECT c.id, c.provider, c.name, c.last_synced_at, c.last_error,
+          `SELECT c.id, c.provider, c.name, c.last_synced_at, c.last_error, c.settings,
                   (SELECT COUNT(*) FROM event e WHERE e.connection_id = c.id) AS event_count,
                   (SELECT COUNT(*) FROM task t WHERE t.connection_id = c.id) AS task_count
              FROM connection c
@@ -150,7 +177,8 @@ export function openEventStore(db: Database.Database): EventStore {
         lastSyncedAt: r.last_synced_at ?? undefined,
         lastError: r.last_error ?? undefined,
         eventCount: r.event_count,
-        taskCount: r.task_count
+        taskCount: r.task_count,
+        tasksInGoogle: parseSettings(r.settings).tasksInGoogle === true
       }))
     },
 
@@ -170,6 +198,7 @@ export function openEventStore(db: Database.Database): EventStore {
           'UPDATE task SET connection_id = NULL, external_id = NULL WHERE connection_id = ?'
         ).run(id)
         db.prepare('DELETE FROM dismissed WHERE connection_id = ?').run(id)
+        db.prepare('DELETE FROM task_event WHERE connection_id = ?').run(id)
         db.prepare('DELETE FROM event WHERE connection_id = ?').run(id)
         db.prepare('DELETE FROM connection WHERE id = ?').run(id)
       })()
@@ -183,6 +212,18 @@ export function openEventStore(db: Database.Database): EventStore {
 
     setSecret(id: string, secret: Buffer): void {
       db.prepare('UPDATE connection SET secret = ? WHERE id = ?').run(secret, id)
+    },
+
+    getSettings(id: string): ConnectionSettings {
+      return settingsOf(id)
+    },
+
+    updateSettings(id: string, changes: ConnectionSettings): void {
+      const settings = { ...settingsOf(id), ...changes }
+      db.prepare('UPDATE connection SET settings = ? WHERE id = ?').run(
+        JSON.stringify(settings),
+        id
+      )
     },
 
     syncEvents(connectionId: string, calendarId: string, events: SyncedEvent[]): void {
@@ -285,6 +326,22 @@ export function openEventStore(db: Database.Database): EventStore {
         const remove = db.prepare('DELETE FROM task WHERE id = ?')
         for (const row of stored) if (!keep.has(row.external_id)) remove.run(row.id)
       })()
+    },
+
+    externalIdsOf(provider: Provider): Set<string> {
+      const rows = db
+        .prepare(
+          `SELECT e.external_id AS id FROM event e
+            JOIN connection c ON c.id = e.connection_id WHERE c.provider = @provider
+          UNION
+          SELECT t.external_id FROM task t
+            JOIN connection c ON c.id = t.connection_id WHERE c.provider = @provider
+          UNION
+          SELECT d.external_id FROM dismissed d
+            JOIN connection c ON c.id = d.connection_id WHERE c.provider = @provider`
+        )
+        .all({ provider }) as { id: string }[]
+      return new Set(rows.map((r) => r.id))
     },
 
     setSyncError(connectionId: string, message: string): void {

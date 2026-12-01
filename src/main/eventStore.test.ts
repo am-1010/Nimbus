@@ -39,7 +39,8 @@ describe('connections', () => {
       lastSyncedAt: expect.any(Number),
       lastError: undefined,
       eventCount: 1,
-      taskCount: 0
+      taskCount: 0,
+      tasksInGoogle: false
     })
     expect(store.getSecret(id)?.toString()).toBe('s')
   })
@@ -51,6 +52,44 @@ describe('connections', () => {
     store.removeConnection(id)
     expect(store.listConnections()).toEqual([])
     expect(store.getEventsForRange('2026-11-23', '2026-11-23')).toEqual([])
+  })
+
+  it('lists the ids of everything a kind of connection brought in', () => {
+    const canvas = store.addConnection({ provider: 'canvas', name: 'Canvas' })
+    const google = store.addConnection({ provider: 'google', name: 'Work' })
+    store.syncEvents(canvas, 'canvas', [
+      timed('event-calendar-event-1', 'Office hours', at('2026-12-01', 9), at('2026-12-01', 10))
+    ])
+    store.syncEvents(google, 'cal', [
+      timed('g1', 'Standup', at('2026-12-01', 9), at('2026-12-01', 10))
+    ])
+    const assignment = { title: 'Essay', dueDay: '2026-12-04' }
+    store.syncTasks(
+      canvas,
+      [
+        { ...assignment, externalId: 'event-assignment-1' },
+        { ...assignment, externalId: 'event-assignment-2' }
+      ],
+      '2026-11-30'
+    )
+    tasks.deleteTask(tasks.getTasksForRange('2026-12-01', '2026-12-31')[0].id)
+
+    expect([...store.externalIdsOf('canvas')].sort()).toEqual([
+      'event-assignment-1',
+      'event-assignment-2',
+      'event-calendar-event-1'
+    ])
+  })
+
+  it('keeps settings, changing only the ones given', () => {
+    const id = store.addConnection({ provider: 'google', name: 'Work' })
+    expect(store.getSettings(id)).toEqual({})
+
+    store.updateSettings(id, { tasksInGoogle: true })
+    store.updateSettings(id, { appCalendarId: 'cal-1' })
+
+    expect(store.getSettings(id)).toEqual({ tasksInGoogle: true, appCalendarId: 'cal-1' })
+    expect(store.listConnections()[0].tasksInGoogle).toBe(true)
   })
 
   it('records a failed sync until the next one works', () => {

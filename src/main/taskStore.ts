@@ -129,6 +129,19 @@ export function openTaskStore(db: Database.Database): TaskStore {
           external_id TEXT NOT NULL,
           PRIMARY KEY (connection_id, external_id)
         );
+      `),
+    // v5: tasks copied to Google Calendar as events. Remembers which event is each
+    // task's, its etag (which changes when the event is edited in Google), and a
+    // fingerprint of the task as last sent (which changes when it is edited here).
+    () =>
+      db.exec(`
+        CREATE TABLE task_event (
+          task_id TEXT PRIMARY KEY,
+          connection_id TEXT NOT NULL,
+          event_id TEXT NOT NULL,
+          etag TEXT,
+          fingerprint TEXT NOT NULL
+        );
       `)
   ]
 

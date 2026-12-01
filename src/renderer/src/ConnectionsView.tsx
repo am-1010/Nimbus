@@ -8,7 +8,8 @@ const PROVIDERS: { provider: Provider; name: string; blurb: string; status: stri
   {
     provider: 'google',
     name: 'Google Calendar',
-    blurb: 'Your Google calendars on your timelines. Editing them from the app comes later.',
+    blurb:
+      'Your Google calendars on your timelines, and your tasks in Google Calendar if you like.',
     status: 'Next'
   },
   {
@@ -94,6 +95,8 @@ export const ConnectionsView: FC<{
   onSync?: () => Promise<void>
   /** Checks and saves a Canvas calendar feed link, then syncs it. */
   onConnectCanvas?: (link: string) => Promise<void>
+  /** Turns copying tasks to a Google account on or off. */
+  onTasksInGoogle?: (id: string, on: boolean) => Promise<void>
   /** Only passed while developing. */
   onAddSample?: () => void
 }> = ({
@@ -104,16 +107,17 @@ export const ConnectionsView: FC<{
   onCancelSignIn,
   onSync,
   onConnectCanvas,
+  onTasksInGoogle,
   onAddSample
 }) => {
   // What is running: a sign-in (waiting for the browser), a sync, or a Canvas link check.
-  const [busy, setBusy] = useState<'sign-in' | 'sync' | 'canvas' | null>(null)
+  const [busy, setBusy] = useState<'sign-in' | 'sync' | 'canvas' | 'tasks' | null>(null)
   const [error, setError] = useState<string | null>(null)
   // The Canvas feed link being pasted in, while its box is open.
   const [canvasLink, setCanvasLink] = useState<string | null>(null)
 
   const run = (
-    kind: 'sign-in' | 'sync' | 'canvas',
+    kind: 'sign-in' | 'sync' | 'canvas' | 'tasks',
     action?: () => Promise<void>,
     onDone?: () => void
   ): void => {
@@ -172,6 +176,39 @@ export const ConnectionsView: FC<{
                         Last sync failed: {connection.lastError}
                       </div>
                     )}
+                    {isGoogle && onTasksInGoogle && (
+                      <label
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: 7,
+                          marginTop: 10,
+                          fontSize: 13,
+                          color: t.text3,
+                          cursor: busy ? 'default' : 'pointer'
+                        }}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={connection.tasksInGoogle}
+                          disabled={busy != null}
+                          onChange={(e) => {
+                            const on = e.target.checked
+                            run('tasks', () => onTasksInGoogle(connection.id, on))
+                          }}
+                          style={{ margin: 0, accentColor: t.markerActive }}
+                        />
+                        {busy === 'tasks'
+                          ? 'Updating Google Calendar...'
+                          : 'Show my tasks in Google'}
+                      </label>
+                    )}
+                    {isGoogle && connection.tasksInGoogle && (
+                      <div style={{ marginTop: 4, fontSize: 12, color: t.text4, lineHeight: 1.5 }}>
+                        Tasks with a time go to a calendar called “Productivity App”. Move or rename
+                        them there and the app follows. Turning this off deletes that calendar.
+                      </div>
+                    )}
                   </div>
                   {isGoogle && connection.lastError && onReconnect && (
                     <button
@@ -195,7 +232,9 @@ export const ConnectionsView: FC<{
                     onClick={() => onRemove?.(connection.id)}
                     title={
                       isGoogle
-                        ? 'Removes it from this app and signs the app out of Google. Nothing changes in your Google calendar.'
+                        ? connection.tasksInGoogle
+                          ? 'Removes it from this app, deletes the "Productivity App" calendar from Google, and signs the app out of Google. Your other Google calendars don’t change'
+                          : 'Removes it from this app and signs the app out of Google. nothing changes in your Google calendar.'
                         : connection.provider === 'canvas'
                           ? 'Removes it and its unfinished assignments from this app. Finished ones stay in Done. Nothing changes in Canvas.'
                           : 'Removes it from this app. Nothing changes in the calendar itself.'

@@ -22,7 +22,9 @@ import {
   connectGoogle,
   reconnectGoogle,
   removeConnection,
-  syncAll
+  setTasksInGoogle,
+  syncAll,
+  tasksChanged
 } from './connections'
 import type { NewTaskInput } from '../shared/types'
 
@@ -80,13 +82,25 @@ app.whenReady().then(() => {
   ipcMain.handle('tasks:get', (_event, day: string) => getTasksForDay(day))
   ipcMain.handle('tasks:upcoming', (_event, day: string) => getUpcomingTasks(day))
   ipcMain.handle('tasks:overdue', (_event, day: string) => getOverdueTasks(day))
-  ipcMain.handle('tasks:add', (_event, input: NewTaskInput) => addTask(input))
+  ipcMain.handle('tasks:add', (_event, input: NewTaskInput) => {
+    addTask(input)
+    tasksChanged()
+  })
   ipcMain.handle('tasks:range', (_event, from: string, to: string) => getTasksForRange(from, to))
-  ipcMain.handle('tasks:update', (_event, id: string, input: NewTaskInput) => updateTask(id, input))
+  ipcMain.handle('tasks:update', (_event, id: string, input: NewTaskInput) => {
+    updateTask(id, input)
+    tasksChanged()
+  })
   ipcMain.handle('tasks:search', (_event, query: string) => searchTasks(query))
   ipcMain.handle('tasks:done', () => getDoneTasks())
-  ipcMain.handle('tasks:toggle', (_event, id: string) => toggleTask(id))
-  ipcMain.handle('tasks:delete', (_event, id: string) => deleteTask(id))
+  ipcMain.handle('tasks:toggle', (_event, id: string) => {
+    toggleTask(id)
+    tasksChanged()
+  })
+  ipcMain.handle('tasks:delete', (_event, id: string) => {
+    deleteTask(id)
+    tasksChanged()
+  })
   ipcMain.handle('events:range', (_event, from: string, to: string) =>
     eventStore.getEventsForRange(from, to)
   )
@@ -96,6 +110,7 @@ app.whenReady().then(() => {
   ipcMain.handle('google:connect', () => connectGoogle())
   ipcMain.handle('google:reconnect', (_event, id: string) => reconnectGoogle(id))
   ipcMain.handle('google:cancel', () => cancelGoogleSignIn())
+  ipcMain.handle('google:tasks', (_event, id: string, on: boolean) => setTasksInGoogle(id, on))
   ipcMain.handle('canvas:connect', (_event, link: string) => connectCanvas(link))
   // Made-up events for trying the app out. Only while developing (npm run dev).
   if (is.dev) ipcMain.handle('connections:sample', () => addSampleCalendar(eventStore))

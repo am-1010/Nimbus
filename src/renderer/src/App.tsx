@@ -136,6 +136,12 @@ function App(): React.JSX.Element {
           .then(() => Promise.all([load(), loadCalendars()]))
           .then(() => undefined)
       }
+      onTasksInGoogle={(id, on) =>
+        window.api
+          .setTasksInGoogle(id, on)
+          .then(() => Promise.all([load(), loadCalendars()]))
+          .then(() => undefined)
+      }
       onAddSampleCalendar={
         // The Sample calendar only exists while developing (npm run dev).
         import.meta.env.DEV

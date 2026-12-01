@@ -152,7 +152,7 @@ describe('migrations', () => {
 
     const oldStore = openTaskStore(old)
 
-    expect(old.pragma('user_version', { simple: true })).toBe(4)
+    expect(old.pragma('user_version', { simple: true })).toBe(5)
     expect(oldStore.getTasksForDay('2026-11-13')).toEqual([
       expect.objectContaining({ title: 'Old task', notes: undefined })
     ])

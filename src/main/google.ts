@@ -10,10 +10,14 @@ const TOKEN_URL = 'https://oauth2.googleapis.com/token'
 const REVOKE_URL = 'https://oauth2.googleapis.com/revoke'
 const API = 'https://www.googleapis.com/calendar/v3'
 
-/** See the list of calendars, and view and edit their events (editing comes in a later stage). */
+/**
+ * See the list of calendars and their events, and make the app's own calendar
+ * (where tasks go), which is the only one it changes.
+ */
 export const SCOPES = [
   'https://www.googleapis.com/auth/calendar.calendarlist.readonly',
-  'https://www.googleapis.com/auth/calendar.events'
+  'https://www.googleapis.com/auth/calendar.events',
+  'https://www.googleapis.com/auth/calendar.app.created'
 ]
 
 /** How long the browser sign-in may take before the app stops waiting. */
@@ -28,6 +32,13 @@ export interface GoogleClient {
 export class SignedOutError extends Error {
   constructor() {
     super('Google signed the app out. Reconnect to keep syncing.')
+  }
+}
+
+/** The calendar or event isn't in Google any more (deleted there). */
+export class NotFoundError extends Error {
+  constructor() {
+    super('That calendar or event is no longer in Google Calendar.')
   }
 }
 
@@ -158,7 +169,7 @@ export function signIn(client: GoogleClient, openBrowser: (url: string) => void)
     const granted = String(token.scope ?? '').split(' ')
     if (!SCOPES.every((scope) => granted.includes(scope))) {
       throw new Error(
-        'Google didn’t give access to your calendars. Connect again and tick both boxes.'
+        'Google didn’t give access to your calendars. Connect again and tick every box.'
       )
     }
     if (!token.refresh_token) throw new Error('Google didn’t send a refresh token. Try again.')
@@ -204,8 +215,30 @@ async function get<T>(token: string, path: string, query: Record<string, string>
     headers: { Authorization: `Bearer ${token}` }
   })
   if (res.status === 401) throw new SignedOutError()
+  if (res.status === 404 || res.status === 410) throw new NotFoundError()
   if (!res.ok) throw new Error(`Google Calendar answered ${res.status}.`)
   return (await res.json()) as T
+}
+
+/** Creates, changes or deletes something in Google. DELETE answers with no body. */
+async function send<T>(
+  token: string,
+  method: 'POST' | 'PATCH' | 'DELETE',
+  path: string,
+  body?: unknown
+): Promise<T> {
+  const res = await fetch(`${API}${path}`, {
+    method,
+    headers: {
+      Authorization: `Bearer ${token}`,
+      ...(body ? { 'Content-Type': 'application/json' } : {})
+    },
+    body: body ? JSON.stringify(body) : undefined
+  })
+  if (res.status === 401) throw new SignedOutError()
+  if (res.status === 404 || res.status === 410) throw new NotFoundError()
+  if (!res.ok) throw new Error(`Google Calendar answered ${res.status}.`)
+  return (method === 'DELETE' ? undefined : await res.json()) as T
 }
 
 /** Every page of a Google list, one after another. */
@@ -241,6 +274,8 @@ export async function listCalendars(token: string): Promise<GoogleCalendar[]> {
 export interface GoogleEvent {
   id: string
   etag?: string
+  /** The id the event had where it came from, such as a Canvas feed Google is subscribed to. */
+  iCalUID?: string
   status?: string
   summary?: string
   location?: string
@@ -248,6 +283,8 @@ export interface GoogleEvent {
   start?: { dateTime?: string; date?: string }
   end?: { dateTime?: string; date?: string }
   attendees?: { self?: boolean; responseStatus?: string }[]
+  /** Notes only this app sees. Events it makes keep their task's id here. */
+  extendedProperties?: { private?: Record<string, string> }
 }
 
 /** A Google event as the event store takes it. Undefined for ones not to show. */
@@ -273,12 +310,17 @@ export function toSyncedEvent(calendarId: string, e: GoogleEvent): SyncedEvent |
   return undefined
 }
 
-/** The events of one calendar between `from` and `to`, with repeating events expanded. */
+/**
+ * The events of one calendar between `from` and `to`, with repeating events
+ * expaneded. Events whose iCalUID is in `skip` are left out: copies of what the
+ * app already has from elsewhere, such as a Canvas feed subscribed in Google.
+ */
 export async function listEvents(
   token: string,
   calendarId: string,
   from: Date,
-  to: Date
+  to: Date,
+  skip: Set<string> = new Set()
 ): Promise<SyncedEvent[]> {
   const items = await getAll<GoogleEvent>(
     token,
@@ -290,5 +332,153 @@ export async function listEvents(
       maxResults: '2500'
     }
   )
-  return items.flatMap((e) => toSyncedEvent(calendarId, e) ?? [])
+  return items.flatMap((e) =>
+    e.iCalUID && skip.has(e.iCalUID) ? [] : (toSyncedEvent(calendarId, e) ?? [])
+  )
+}
+
+/** A task with a day and a start time, the kind that goes to Google. */
+export interface TimedTask {
+  id: string
+  title: string
+  notes?: string
+  /** 'YYYY-MM-DD' local day. */
+  day: string
+  /** Minutes from that day's midnight. The end may pass 1440; without one it lasts 30 minutes. */
+  start: number
+  end?: number
+}
+
+/** What is sent to Google for a task's event. */
+export interface EventBody {
+  summary: string
+  description: string
+  start: { dateTime: string; timeZone: string }
+  end: { dateTime: string; timeZone: string }
+  extendedProperties: { private: { taskId: string } }
+}
+
+/** Matches the task form, which makes a task without an end 30 minutes long. */
+const DEFAULT_MINUTES = 30
+
+/** The local time `minutes` after midnight on `day`. Past 1440 rolls into the next day. */
+function localTime(day: string, minutes: number): Date {
+  const [y, m, d] = day.split('-').map(Number)
+  return new Date(y, m - 1, d, 0, minutes)
+}
+
+/** A Date's local day as 'YYYY-MM-DD'. */
+function dayOf(d: Date): string {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
+
+/** A task as a Google event, in `timeZone` (such as 'America/New_York'). */
+export function toEventBody(task: TimedTask, timeZone: string): EventBody {
+  const end = task.end ?? task.start + DEFAULT_MINUTES
+  return {
+    summary: task.title,
+    description: task.notes ?? '',
+    start: { dateTime: localTime(task.day, task.start).toISOString(), timeZone },
+    end: { dateTime: localTime(task.day, end).toISOString(), timeZone },
+    extendedProperties: { private: { taskId: task.id } }
+  }
+}
+
+/** Where an event edited in Google now sits, in local time. All-day ones keep only their day. */
+export interface EventPlace {
+  title: string
+  day: string
+  start?: number
+  end?: number
+}
+
+/** An event from the app's calendar as a task's title and place. Undefined for a deleted one. */
+export function toEventPlace(e: GoogleEvent): EventPlace | undefined {
+  if (e.status === 'cancelled') return undefined
+  const title = e.summary?.trim() || '(No title)'
+  if (e.start?.dateTime && e.end?.dateTime) {
+    const start = new Date(e.start.dateTime)
+    const end = new Date(e.end.dateTime)
+    const day = dayOf(start)
+    // Whole days between the start's day and the end's, so an end after midnight passes 1440.
+    const days = Math.round(
+      (localTime(dayOf(end), 0).getTime() - localTime(day, 0).getTime()) / 86_400_000
+    )
+    return {
+      title,
+      day,
+      start: start.getHours() * 60 + start.getMinutes(),
+      end: days * 1440 + end.getHours() * 60 + end.getMinutes()
+    }
+  }
+  if (e.start?.date) return { title, day: e.start.date }
+  return undefined
+}
+
+const eventsPath = (calendarId: string): string =>
+  `/calendars/${encodeURIComponent(calendarId)}/events`
+
+/** Makes the app's own calendar and returns its id. */
+export async function createCalendar(
+  token: string,
+  summary: string,
+  timeZone: string
+): Promise<string> {
+  const calendar = await send<{ id: string }>(token, 'POST', '/calendars', { summary, timeZone })
+  return calendar.id
+}
+
+/** Deletes a calendar the app made, with its events. One already gone counts as deleted. */
+export async function deleteCalendar(token: string, calendarId: string): Promise<void> {
+  try {
+    await send(token, 'DELETE', `/calendars/${encodeURIComponent(calendarId)}`)
+  } catch (err) {
+    if (!(err instanceof NotFoundError)) throw err
+  }
+}
+
+/** Adds an event and returns its id and etag, which the apps keeps to spot changes made in Google. */
+export async function insertEvent(
+  token: string,
+  calendarId: string,
+  body: EventBody
+): Promise<{ id: string; etag?: string }> {
+  return send<GoogleEvent>(token, 'POST', eventsPath(calendarId), body)
+}
+
+/** Changes an event and returns its new etag. */
+export async function patchEvent(
+  token: string,
+  calendarId: string,
+  eventId: string,
+  body: EventBody
+): Promise<string | undefined> {
+  const event = await send<GoogleEvent>(
+    token,
+    'PATCH',
+    `${eventsPath(calendarId)}/${encodeURIComponent(eventId)}`,
+    body
+  )
+  return event.etag
+}
+
+/** Deletes an event.One already gone counts as deleted. */
+export async function deleteEvent(
+  token: string,
+  calendarId: string,
+  eventId: string
+): Promise<void> {
+  try {
+    await send(token, 'DELETE', `${eventsPath(calendarId)}/${encodeURIComponent(eventId)}`)
+  } catch (err) {
+    if (!(err instanceof NotFoundError)) throw err
+  }
+}
+
+/** Event event in the app's alendar, deleted ones too (with status 'cancelled'). */
+export async function listAppEvents(token: string, calendarId: string): Promise<GoogleEvent[]> {
+  return getAll<GoogleEvent>(token, eventsPath(calendarId), {
+    showDeleted: 'true',
+    maxResults: '2500'
+  })
 }

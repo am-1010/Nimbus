@@ -72,6 +72,8 @@ export interface TodayViewProps {
   onCancelSignIn?: () => void
   /** Checks and saves a Canvas calendar feed link, then syncs it. */
   onConnectCanvas?: (link: string) => Promise<void>
+  /** Turns copying tasks to a Google account on or off. */
+  onTasksInGoogle?: (id: string, on: boolean) => Promise<void>
   onSyncConnections?: () => Promise<void>
   /** Adds made-up events to try things out. Only passed while developing. */
   onAddSampleCalendar?: () => void
@@ -935,6 +937,7 @@ export const TodayView: React.FC<TodayViewProps> = ({
   onReconnectConnection,
   onCancelSignIn,
   onConnectCanvas,
+  onTasksInGoogle,
   onSyncConnections,
   onAddSampleCalendar,
   done: doneTasks = [],
@@ -1425,6 +1428,7 @@ export const TodayView: React.FC<TodayViewProps> = ({
               onReconnect={onReconnectConnection}
               onCancelSignIn={onCancelSignIn}
               onConnectCanvas={onConnectCanvas}
+              onTasksInGoogle={onTasksInGoogle}
               onSync={onSyncConnections}
               onAddSample={onAddSampleCalendar}
             />

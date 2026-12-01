@@ -48,6 +48,8 @@ export interface Connection {
   eventCount: number
   /** Tasks it made, such as Canvas assignments. */
   taskCount: number
+  /** Google only: open tasks with a time are copied to its "Productivity App" calendar. */
+  tasksInGoogle: boolean
 }
 
 /** A calendar event, in local time, shaped like a task so the timelines can draw it. */

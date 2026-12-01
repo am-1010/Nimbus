@@ -3,6 +3,7 @@ import { app } from 'electron'
 import { join } from 'path'
 import { openEventStore } from './eventStore'
 import { openTaskStore } from './taskStore'
+import { openPushStore } from './pushStore'
 
 const db: Database.Database = new Database(join(app.getPath('userData'), 'tasks.db'))
 db.pragma('journal_mode = WAL')
@@ -22,5 +23,6 @@ export const {
 
 // Connected calendars. Opened after the task store, which makes their tables.
 export const eventStore = openEventStore(db)
+export const pushStore = openPushStore(db)
 
 export default db
