@@ -87,7 +87,7 @@ export function authUrl(
 }
 
 const page = (message: string): string =>
-  `<!doctype html><meta charset="utf-8"><title>Productivity App</title>
+  `<!doctype html><meta charset="utf-8"><title>Nimbus</title>
 <body style="font:16px -apple-system,sans-serif;background:#0b0b0b;color:#ddd;display:grid;place-items:center;height:90vh">
 <p>${message}</p></body>`
 
@@ -146,7 +146,7 @@ export function signIn(client: GoogleClient, openBrowser: (url: string) => void)
         )
         return
       }
-      send('Signed in. You can close this tab and go back to Productivity App.')
+      send('Signed in. You can close this tab and go back to Nimbus.')
       finish(undefined, value)
     })
     server.on('error', (err) => finish(err))

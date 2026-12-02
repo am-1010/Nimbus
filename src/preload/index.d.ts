@@ -34,7 +34,7 @@ declare global {
       cancelGoogleSignIn: () => Promise<void>
       /** Checks and saves a Canvas calendar feed link, then syncs it. */
       connectCanvas: (link: string) => Promise<void>
-      /** Turns copying tasks to this Google account's "Productivity App" calendar on or off. */
+      /** Turns copying tasks to this Google account's "Nimbus" calendar on or off. */
       setTasksInGoogle: (id: string, on: boolean) => Promise<void>
     }
   }

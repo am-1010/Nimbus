@@ -286,13 +286,11 @@ describe('toEventPlace', () => {
 describe('changing the app’s calendar', () => {
   it('makes the calendar with a name and time zone', async () => {
     const calls = fakeGoogle(() => ({ id: 'cal-1' }))
-    await expect(createCalendar('token', 'Productivity App', 'Europe/London')).resolves.toBe(
-      'cal-1'
-    )
+    await expect(createCalendar('token', 'Nimbus', 'Europe/London')).resolves.toBe('cal-1')
     expect(calls[0]).toMatchObject({
       url: 'https://www.googleapis.com/calendar/v3/calendars',
       method: 'POST',
-      json: { summary: 'Productivity App', timeZone: 'Europe/London' }
+      json: { summary: 'Nimbus', timeZone: 'Europe/London' }
     })
   })
 

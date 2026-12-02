@@ -48,7 +48,7 @@ export interface Connection {
   eventCount: number
   /** Tasks it made, such as Canvas assignments. */
   taskCount: number
-  /** Google only: open tasks with a time are copied to its "Productivity App" calendar. */
+  /** Google only: open tasks with a time are copied to its "Nimbus" calendar. */
   tasksInGoogle: boolean
   /** Google signed the app out, so it can't sync until you reconnect. */
   signedOut?: boolean

@@ -1,4 +1,4 @@
-# productivity-app
+# nimbus
 
 An Electron application with React and TypeScript
 

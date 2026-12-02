@@ -32,7 +32,7 @@ const today = (plus = 0): string => {
 }
 
 /** The name of the calendar the app makes in Google for tasks. */
-const APP_CALENDAR = 'Productivity App'
+const APP_CALENDAR = 'Nimbus'
 /** How soon after a task changes in the app it is sent to Google. */
 const PUSH_DELAY_MS = 2000
 

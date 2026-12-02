@@ -205,8 +205,8 @@ export const ConnectionsView: FC<{
                     )}
                     {isGoogle && connection.tasksInGoogle && (
                       <div style={{ marginTop: 4, fontSize: 12, color: t.text4, lineHeight: 1.5 }}>
-                        Tasks with a time go to a calendar called “Productivity App”. Move or rename
-                        them there and the app follows. Turning this off deletes that calendar.
+                        Tasks with a time go to a calendar called “Nimbus”. Move or rename them
+                        there and the app follows. Turning this off deletes that calendar.
                       </div>
                     )}
                   </div>
@@ -233,7 +233,7 @@ export const ConnectionsView: FC<{
                     title={
                       isGoogle
                         ? connection.tasksInGoogle
-                          ? 'Removes it from this app, deletes the "Productivity App" calendar from Google, and signs the app out of Google. Your other Google calendars don’t change'
+                          ? 'Removes it from this app, deletes the "Nimbus" calendar from Google, and signs the app out of Google. Your other Google calendars don’t change'
                           : 'Removes it from this app and signs the app out of Google. nothing changes in your Google calendar.'
                         : connection.provider === 'canvas'
                           ? 'Removes it and its unfinished assignments from this app. Finished ones stay in Done. Nothing changes in Canvas.'
