@@ -1,7 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import TodayView from './TodayView'
+import { UndoToast } from './UndoToast'
 import { addDays, localDay, startOfWeek } from './day'
+import { isTyping } from './keys'
 import type { CalendarEvent, Connection, Task } from '../../shared/types'
+
+/** How long the Undo bar stays after a change. */
+const UNDO_MS = 8000
 
 function App(): React.JSX.Element {
   // The current time, so the "now" line on the timeline stays live.
@@ -78,6 +83,41 @@ function App(): React.JSX.Element {
 
   const searchTasks = useCallback((query: string) => window.api.searchTasks(query), [])
 
+  // The last change that can be undone: the task as it was before, and what the
+  // Undo bar says. Only one at a time; a newer change replaces it.
+  const [undo, setUndo] = useState<{ label: string; task: Task } | null>(null)
+  const remember = (label: string, before: Task | undefined): void => {
+    if (before) setUndo({ label: `${label} “${before.title}”`, task: before })
+  }
+  const undoLast = useCallback((): void => {
+    if (!undo) return
+    setUndo(null)
+    window.api
+      .restoreTask(undo.task)
+      .then(load)
+      .catch((err) => console.error('Failed to undo', err))
+  }, [undo, load])
+
+  // The bar goes away by itself after a few seconds.
+  useEffect(() => {
+    if (!undo) return
+    const id = setTimeout(() => setUndo(null), UNDO_MS)
+    return () => clearTimeout(id)
+  }, [undo])
+
+  // ⌘Z ndoes it while the bar shows. In a text field, ⌘Z undoes typing instead.
+  useEffect(() => {
+    if (!undo) return
+    const onKey = (e: KeyboardEvent): void => {
+      if (!(e.metaKey || e.ctrlKey) || e.shiftKey || e.key.toLowerCase() !== 'z') return
+      if (isTyping(e.target)) return
+      e.preventDefault()
+      undoLast()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [undo, undoLast])
+
   // Runs at startup, and again whenever the week view moves to another week.
   useEffect(() => {
     void load()
@@ -111,78 +151,96 @@ function App(): React.JSX.Element {
   }, [])
 
   return (
-    <TodayView
-      date={new Date()}
-      tasks={tasks}
-      upcoming={upcoming}
-      overdue={overdue}
-      week={week}
-      events={todayEvents}
-      weekEvents={weekEvents}
-      connections={connections}
-      onRemoveConnection={(id) =>
-        window.api
-          .removeConnection(id)
-          .then(loadCalendars)
-          .catch((err) => console.error('Failed to remove connection', err))
-      }
-      onConnectGoogle={() => window.api.connectGoogle().then(loadCalendars)}
-      onReconnectConnection={(id) => window.api.reconnectGoogle(id).then(loadCalendars)}
-      onCancelSignIn={() => void window.api.cancelGoogleSignIn()}
-      onSyncConnections={syncCalendars}
-      onConnectCanvas={(link) =>
-        window.api
-          .connectCanvas(link)
-          .then(() => Promise.all([load(), loadCalendars()]))
-          .then(() => undefined)
-      }
-      onTasksInGoogle={(id, on) =>
-        window.api
-          .setTasksInGoogle(id, on)
-          .then(() => Promise.all([load(), loadCalendars()]))
-          .then(() => undefined)
-      }
-      onAddSampleCalendar={
-        // The Sample calendar only exists while developing (npm run dev).
-        import.meta.env.DEV
-          ? () =>
-              window.api
-                .addSampleCalendar()
-                .then(loadCalendars)
-                .catch((err) => console.error('Failed to add sample calendar', err))
-          : undefined
-      }
-      done={done}
-      onSearch={searchTasks}
-      weekStart={weekStart}
-      onChangeWeek={setWeekStart}
-      activeNav={view}
-      onNavigate={(key) => {
-        setView(key)
-      }}
-      counts={{
-        today: tasks.filter((task) => !task.done).length,
-        overdue: overdue.length,
-        inbox: 0,
-        upcoming: upcoming.filter((task) => !task.done).length
-      }}
-      nowMinutes={now}
-      // No .catch here on purpose: the error goes back to the form so it can show it.
-      onNewTask={(input) => window.api.addTask(input).then(load)}
-      onUpdateTask={(id, input) => window.api.updateTask(id, input).then(load)}
-      onToggleTask={(id) =>
-        window.api
-          .toggleTask(id)
-          .then(load)
-          .catch((err) => console.error('Failed to update task', err))
-      }
-      onDeleteTask={(id) =>
-        window.api
-          .deleteTask(id)
-          .then(load)
-          .catch((err) => console.error('Failed to delete task', err))
-      }
-    />
+    <>
+      <TodayView
+        date={new Date()}
+        tasks={tasks}
+        upcoming={upcoming}
+        overdue={overdue}
+        week={week}
+        events={todayEvents}
+        weekEvents={weekEvents}
+        connections={connections}
+        onRemoveConnection={(id) =>
+          window.api
+            .removeConnection(id)
+            .then(loadCalendars)
+            .catch((err) => console.error('Failed to remove connection', err))
+        }
+        onConnectGoogle={() => window.api.connectGoogle().then(loadCalendars)}
+        onReconnectConnection={(id) => window.api.reconnectGoogle(id).then(loadCalendars)}
+        onCancelSignIn={() => void window.api.cancelGoogleSignIn()}
+        onSyncConnections={syncCalendars}
+        onConnectCanvas={(link) =>
+          window.api
+            .connectCanvas(link)
+            .then(() => Promise.all([load(), loadCalendars()]))
+            .then(() => undefined)
+        }
+        onTasksInGoogle={(id, on) =>
+          window.api
+            .setTasksInGoogle(id, on)
+            .then(() => Promise.all([load(), loadCalendars()]))
+            .then(() => undefined)
+        }
+        onAddSampleCalendar={
+          // The Sample calendar only exists while developing (npm run dev).
+          import.meta.env.DEV
+            ? () =>
+                window.api
+                  .addSampleCalendar()
+                  .then(loadCalendars)
+                  .catch((err) => console.error('Failed to add sample calendar', err))
+            : undefined
+        }
+        done={done}
+        onSearch={searchTasks}
+        weekStart={weekStart}
+        onChangeWeek={setWeekStart}
+        activeNav={view}
+        onNavigate={(key) => {
+          setView(key)
+        }}
+        counts={{
+          today: tasks.filter((task) => !task.done).length,
+          overdue: overdue.length,
+          inbox: 0,
+          upcoming: upcoming.filter((task) => !task.done).length
+        }}
+        nowMinutes={now}
+        // No .catch here on purpose: the error goes back to the form so it can show it.
+        onNewTask={(input) => window.api.addTask(input).then(load)}
+        onUpdateTask={(id, input) => window.api.updateTask(id, input).then(load)}
+        onMoveTask={(id, input) =>
+          window.api
+            .updateTask(id, input)
+            .then((before) => {
+              remember('Moved', before)
+              return load()
+            })
+            .catch((err) => console.error('Failed to move task', err))
+        }
+        onToggleTask={(id) =>
+          window.api
+            .toggleTask(id)
+            .then((before) => {
+              remember(before?.done ? 'Reopened' : 'Ticked off', before)
+              return load()
+            })
+            .catch((err) => console.error('Failed to update task', err))
+        }
+        onDeleteTask={(id) =>
+          window.api
+            .deleteTask(id)
+            .then((before) => {
+              remember('Deleted', before)
+              return load()
+            })
+            .catch((err) => console.error('Failed to delete task', err))
+        }
+      />
+      {undo && <UndoToast label={undo.label} onUndo={undoLast} onClose={() => setUndo(null)} />}
+    </>
   )
 }
 

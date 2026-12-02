@@ -1,4 +1,5 @@
 import { BrowserWindow, app, safeStorage, shell } from 'electron'
+import type { Connection } from '../shared/types'
 import * as canvas from './canvas'
 import { eventStore, pushStore } from './db'
 import * as google from './google'
@@ -325,6 +326,14 @@ export function syncAll(): Promise<void> {
       running = undefined
     })
   return running
+}
+
+/** The connections for the Connections page, marking Google accounts that need reconnecting. */
+export function listConnections(): Connection[] {
+  return eventStore.listConnections().map((c) => ({
+    ...c,
+    signedOut: c.provider === 'google' && c.lastError === google.SIGNED_OUT
+  }))
 }
 
 /** Removes a connection and its events. For Google, also tells Google to forget the app's access. */

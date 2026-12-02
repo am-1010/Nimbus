@@ -1,6 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import { electronAPI } from '@electron-toolkit/preload'
-import type { NewTaskInput } from '../shared/types'
+import type { NewTaskInput, Task } from '../shared/types'
 
 // Custom APIs for renderer
 const api = {
@@ -15,6 +15,7 @@ const api = {
   updateTask: (id: string, input: NewTaskInput) => ipcRenderer.invoke('tasks:update', id, input),
   toggleTask: (id: string) => ipcRenderer.invoke('tasks:toggle', id),
   deleteTask: (id: string) => ipcRenderer.invoke('tasks:delete', id),
+  restoreTask: (task: Task) => ipcRenderer.invoke('tasks:restore', task),
   getEventsForRange: (from: string, to: string) => ipcRenderer.invoke('events:range', from, to),
   listConnections: () => ipcRenderer.invoke('connections:list'),
   removeConnection: (id: string) => ipcRenderer.invoke('connections:remove', id),

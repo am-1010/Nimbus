@@ -18,7 +18,8 @@ export const {
   addTask,
   updateTask,
   toggleTask,
-  deleteTask
+  deleteTask,
+  restoreTask
 } = openTaskStore(db)
 
 // Connected calendars. Opened after the task store, which makes their tables.

@@ -27,12 +27,14 @@
  *      ORDER BY start_min IS NULL, start_min;
  */
 
-import React, { useEffect, useMemo, useRef, useState } from 'react'
+import React, { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import type { CalendarEvent, Connection, NewTaskInput, Task } from '../../shared/types'
 import { ConnectionsView } from './ConnectionsView'
+import { SignedOutBanner } from './SignedOutBanner'
 import { addDays, dayHeading, localDay } from './day'
 import { AllDayChip, EventBlock } from './EventBlock'
+import { isTyping, shortcutFor } from './keys'
 import { dropHighlight, eyebrow, laneBox, t } from './theme'
 import { WeekNav, WeekView } from './WeekView'
 import {
@@ -92,6 +94,8 @@ export interface TodayViewProps {
   onToggleTask?: (id: string) => void
   onNewTask?: (input: NewTaskInput) => Promise<void>
   onUpdateTask?: (id: string, input: NewTaskInput) => Promise<void>
+  /** A task dragged to a new day or time. Kept apart from editing so it can be undone. */
+  onMoveTask?: (id: string, input: NewTaskInput) => void
   onDeleteTask?: (id: string) => void
   onNavigate?: (key: NavKey) => void
   /** Earliest hour the rail will ever show when the day starts late. */
@@ -117,7 +121,7 @@ const NAV: { key: NavKey; label: string; tip: string; icon: ReactNode }[] = [
   {
     key: 'today',
     label: 'Today',
-    tip: "Today — everything you've committed to today, beside your day's timeline",
+    tip: "Today (T) — everything you've committed to today, beside your day's timeline",
     icon: (
       <>
         <rect x="3" y="4.5" width="14" height="12.5" rx="2.5" />
@@ -129,7 +133,7 @@ const NAV: { key: NavKey; label: string; tip: string; icon: ReactNode }[] = [
   {
     key: 'week',
     label: 'Week',
-    tip: 'Week — the whole week as a timeline, for moving blocks around',
+    tip: 'Week (W) — the whole week as a timeline, for moving blocks around. ← → change week',
     icon: (
       <>
         <rect x="3" y="4" width="14" height="13" rx="2.5" />
@@ -140,7 +144,7 @@ const NAV: { key: NavKey; label: string; tip: string; icon: ReactNode }[] = [
   {
     key: 'search',
     label: 'Search',
-    tip: 'Search — find any task by its title or notes',
+    tip: 'Search (/ or ⌘F) — find any task by its title or notes',
     icon: (
       <>
         <circle cx="9" cy="9" r="5.2" />
@@ -171,10 +175,12 @@ const Logo: React.FC = () => (
   </div>
 )
 
-const IconRail: React.FC<{ active: NavKey; onNavigate?: (k: NavKey) => void }> = ({
-  active,
-  onNavigate
-}) => (
+const IconRail: React.FC<{
+  active: NavKey
+  onNavigate?: (k: NavKey) => void
+  /** A connection stopped syncing: shows a dot on the Account button. */
+  alert?: boolean
+}> = ({ active, onNavigate, alert }) => (
   <nav
     style={{
       width: 60,
@@ -227,10 +233,15 @@ const IconRail: React.FC<{ active: NavKey; onNavigate?: (k: NavKey) => void }> =
       )
     })}
     <button
-      title="Connections - link Google Calendar, Apple Calendar and Canvas"
-      aria-label="Account"
+      title={
+        alert
+          ? 'Connections - something stopped syncing'
+          : 'Connections - link Google Calendar, Apple Calendar and Canvas'
+      }
+      aria-label={alert ? 'Account (needs attention)' : 'Account'}
       onClick={() => onNavigate?.('account')}
       style={{
+        position: 'relative',
         marginTop: 'auto',
         width: 26,
         height: 26,
@@ -242,7 +253,22 @@ const IconRail: React.FC<{ active: NavKey; onNavigate?: (k: NavKey) => void }> =
           active === 'account' ? `0 0 0 2px ${t.shell}, 0 0 0 3px ${t.textMax}` : undefined,
         cursor: 'pointer'
       }}
-    />
+    >
+      {alert && (
+        <span
+          style={{
+            position: 'absolute',
+            top: -1,
+            right: -1,
+            width: 8,
+            height: 8,
+            borderRadius: '50%',
+            background: '#d98b8b',
+            boxShadow: `0 0 0 2px ${t.shell}`
+          }}
+        />
+      )}
+    </button>
   </nav>
 )
 
@@ -950,6 +976,7 @@ export const TodayView: React.FC<TodayViewProps> = ({
   onToggleTask,
   onNewTask,
   onUpdateTask,
+  onMoveTask,
   onDeleteTask,
   onNavigate,
   railFloorHour = 0,
@@ -1065,6 +1092,40 @@ export const TodayView: React.FC<TodayViewProps> = ({
     setError(null)
   }
 
+  // Keyboard shortcuts. Keys typed into a field belong to the field.
+  const onShortcut = useEffectEvent((e: KeyboardEvent): void => {
+    if (e.repeat || e.defaultPrevented || isTyping(e.target)) return
+    const action = shortcutFor(e)
+    if (action == null) return
+    // A clicked button keeps focus, and the key press would draw a ring round it.
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
+    if (action === 'close') {
+      if (adding) setAdding(false)
+      return
+    }
+    if (action === 'new' && adding) return // don't wipe what's already typed
+    if (action === 'prev' || action === 'next') {
+      if (activeNav !== 'week' || !weekStart) return // arrows scroll everywhere else
+      e.preventDefault()
+      onChangeWeek?.(addDays(weekStart, action === 'prev' ? -7 : 7))
+      return
+    }
+    e.preventDefault()
+    if (action === 'new') {
+      fillForm()
+      setAdding(true)
+    } else if (typeof action === 'number') {
+      onNavigate?.('today')
+      setActiveTab(TABS[action])
+    } else {
+      onNavigate?.(action)
+    }
+  })
+  useEffect(() => {
+    window.addEventListener('keydown', onShortcut)
+    return () => window.removeEventListener('keydown', onShortcut)
+  }, [])
+
   /** Finds a task in any list the app has loaded, including search results. */
   const findAnyTask = (id: string): Task | undefined =>
     [...tasks, ...overdue, ...upcoming, ...week, ...doneTasks, ...results].find(
@@ -1094,9 +1155,7 @@ export const TodayView: React.FC<TodayViewProps> = ({
     const task = findAnyTask(id)
     if (!task) return
     if (editingId === id) setAdding(false) // the open form would show the old time
-    onUpdateTask?.(id, { title: task.title, notes: task.notes, ...to }).catch((err) =>
-      console.error('Failed to move task', err)
-    )
+    onMoveTask?.(id, { title: task.title, notes: task.notes, ...to })
   }
 
   // Dragging on the Today page. Rows in the list and blocks on the timeline share
@@ -1173,7 +1232,11 @@ export const TodayView: React.FC<TodayViewProps> = ({
         fontSize: 14
       }}
     >
-      <IconRail active={activeNav} onNavigate={onNavigate} />
+      <IconRail
+        active={activeNav}
+        onNavigate={onNavigate}
+        alert={connections.some((c) => c.lastError)}
+      />
 
       <main style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column' }}>
         <header
@@ -1237,6 +1300,7 @@ export const TodayView: React.FC<TodayViewProps> = ({
                 fontWeight: 600,
                 cursor: 'pointer'
               }}
+              title="New task (N)"
             >
               New task
             </button>
@@ -1356,6 +1420,11 @@ export const TodayView: React.FC<TodayViewProps> = ({
           </div>
         </header>
 
+        {/* The connections page has its own Reconnect button. */}
+        {activeNav !== 'account' && (
+          <SignedOutBanner connections={connections} onReconnect={onReconnectConnection} />
+        )}
+
         <div
           style={{
             display: activeNav === 'today' ? 'flex' : 'none',
@@ -1419,6 +1488,8 @@ export const TodayView: React.FC<TodayViewProps> = ({
               nowMinutes={nowMinutes}
               onOpen={onOpenTask}
               onMove={moveTask}
+              onToggle={onToggleTask}
+              onDelete={onDeleteTask}
             />
           ) : activeNav === 'account' ? (
             <ConnectionsView

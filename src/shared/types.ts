@@ -50,6 +50,8 @@ export interface Connection {
   taskCount: number
   /** Google only: open tasks with a time are copied to its "Productivity App" calendar. */
   tasksInGoogle: boolean
+  /** Google signed the app out, so it can't sync until you reconnect. */
+  signedOut?: boolean
 }
 
 /** A calendar event, in local time, shaped like a task so the timelines can draw it. */

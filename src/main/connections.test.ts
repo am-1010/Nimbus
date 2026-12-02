@@ -29,11 +29,14 @@ const { tasks, eventStore, db } = (await import('./db')) as unknown as {
   eventStore: import('./eventStore').EventStore
   db: import('better-sqlite3').Database
 }
-const { removeConnection, setTasksInGoogle, syncAll, tasksChanged } = await import('./connections')
+const { listConnections, removeConnection, setTasksInGoogle, syncAll, tasksChanged } =
+  await import('./connections')
 
 /** A pretend Google Calendar: the main calendar, plus any the app makes. */
 class FakeGoogle {
   calendars = new Map<string, Map<string, GoogleEvent>>([['me@example.com', new Map()]])
+  /** Google refuses the saved sign-in, as when it expires after 7 days. */
+  signedOut = false
   private next = 0
 
   events(calendarId: string): GoogleEvent[] {
@@ -53,8 +56,10 @@ class FakeGoogle {
 
   reply(url: URL, method: string, body?: unknown): { status: number; json?: unknown } {
     const path = url.pathname.replace('/calendar/v3', '')
-    if (url.hostname === 'oauth2.googleapis.com')
+    if (url.hostname === 'oauth2.googleapis.com') {
+      if (this.signedOut) return { status: 400, json: { error: 'invalid_grant' } }
       return { status: 200, json: { access_token: 't' } }
+    }
     if (path === '/users/me/calendarList') {
       const items = [...this.calendars.keys()].map((id) => ({
         id,
@@ -253,5 +258,15 @@ describe('copying tasks to Google', () => {
 
     const row = eventStore.listConnections().find((c) => c.id === connectionId)!
     expect(row.eventCount).toBe(1)
+  })
+
+  it('marks a Google account that signed the app out, until it syncs again', async () => {
+    google.signedOut = true
+    await syncAll()
+    expect(listConnections()[0]).toMatchObject({ signedOut: true })
+
+    google.signedOut = false
+    await syncAll()
+    expect(listConnections()[0]).toMatchObject({ signedOut: false, lastError: undefined })
   })
 })

@@ -13,9 +13,12 @@ declare global {
       searchTasks: (query: string) => Promise<Task[]>
       getDoneTasks: () => Promise<Task[]>
       addTask: (input: NewTaskInput) => Promise<void>
-      updateTask: (id: string, input: NewTaskInput) => Promise<void>
-      toggleTask: (id: string) => Promise<void>
-      deleteTask: (id: string) => Promise<void>
+      /** Update, toggle and delete answer with the task as it was before, for Undo. */
+      updateTask: (id: string, input: NewTaskInput) => Promise<Task | undefined>
+      toggleTask: (id: string) => Promise<Task | undefined>
+      deleteTask: (id: string) => Promise<Task | undefined>
+      /** Puts a task back as it was: undoes a change, or brings back a deleted task. */
+      restoreTask: (task: Task) => Promise<void>
       getEventsForRange: (from: string, to: string) => Promise<CalendarEvent[]>
       listConnections: () => Promise<Connection[]>
       removeConnection: (id: string) => Promise<void>

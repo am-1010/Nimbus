@@ -270,6 +270,18 @@ describe('syncTasks', () => {
     expect(all().map((t) => [t.title, t.done])).toEqual([[first.title, true]])
   })
 
+  it('undoing a delete brings the assignment back, still linked to Canvas', () => {
+    store.syncTasks(id, [essay], '2026-11-30')
+    const [task] = all()
+    const before = tasks.deleteTask(task.id)!
+    tasks.restoreTask(before)
+
+    store.syncTasks(id, [{ ...essay, title: 'Essay 2 (final)' }], '2026-11-30')
+
+    expect(all().map((t) => [t.id, t.title])).toEqual([[task.id, 'Essay 2 (final)']])
+    expect(store.listConnections()[0].taskCount).toBe(1)
+  })
+
   it('removes open ones no longer sent that are not due yet, and keeps past or done ones', () => {
     const past = {
       ...essay,

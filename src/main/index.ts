@@ -13,20 +13,22 @@ import {
   updateTask,
   toggleTask,
   deleteTask,
-  eventStore
+  eventStore,
+  restoreTask
 } from './db'
 import { addSampleCalendar } from './sampleCalendar'
 import {
   cancelGoogleSignIn,
   connectCanvas,
   connectGoogle,
+  listConnections,
   reconnectGoogle,
   removeConnection,
   setTasksInGoogle,
   syncAll,
   tasksChanged
 } from './connections'
-import type { NewTaskInput } from '../shared/types'
+import type { NewTaskInput, Task } from '../shared/types'
 
 function createWindow(): void {
   // Create the browser window.
@@ -88,23 +90,30 @@ app.whenReady().then(() => {
   })
   ipcMain.handle('tasks:range', (_event, from: string, to: string) => getTasksForRange(from, to))
   ipcMain.handle('tasks:update', (_event, id: string, input: NewTaskInput) => {
-    updateTask(id, input)
+    const before = updateTask(id, input)
     tasksChanged()
+    return before
   })
   ipcMain.handle('tasks:search', (_event, query: string) => searchTasks(query))
   ipcMain.handle('tasks:done', () => getDoneTasks())
   ipcMain.handle('tasks:toggle', (_event, id: string) => {
-    toggleTask(id)
+    const before = toggleTask(id)
     tasksChanged()
+    return before
   })
   ipcMain.handle('tasks:delete', (_event, id: string) => {
-    deleteTask(id)
+    const before = deleteTask(id)
+    tasksChanged()
+    return before
+  })
+  ipcMain.handle('tasks:restore', (_event, task: Task) => {
+    restoreTask(task)
     tasksChanged()
   })
   ipcMain.handle('events:range', (_event, from: string, to: string) =>
     eventStore.getEventsForRange(from, to)
   )
-  ipcMain.handle('connections:list', () => eventStore.listConnections())
+  ipcMain.handle('connections:list', () => listConnections())
   ipcMain.handle('connections:remove', (_event, id: string) => removeConnection(id))
   ipcMain.handle('connections:sync', () => syncAll())
   ipcMain.handle('google:connect', () => connectGoogle())

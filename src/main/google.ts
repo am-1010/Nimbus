@@ -28,10 +28,13 @@ export interface GoogleClient {
   clientSecret: string
 }
 
-/** Google refused the saved sign-in (it expired or access was taken away). Signing in again fixes it. */
+/** What a connection's last error says when Google signed the app out. */
+export const SIGNED_OUT = 'Google signed the app out. Reconnect to keep syncing.'
+
+/** Google refused the saved sign-in (it expired or access was taken away). Signing in again fixes it */
 export class SignedOutError extends Error {
   constructor() {
-    super('Google signed the app out. Reconnect to keep syncing.')
+    super(SIGNED_OUT)
   }
 }
 

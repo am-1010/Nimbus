@@ -301,3 +301,40 @@ describe('getDoneTasks', () => {
     ])
   })
 })
+
+describe('undo', () => {
+  it('returns each task as it was, and restoring it undoes the change', () => {
+    store.addTask({ title: 'Essay', notes: 'draft', day: '2026-12-03', start: 540, end: 600 })
+    const [task] = store.getTasksForDay('2026-12-03')
+
+    const beforeMove = store.updateTask(task.id, { title: 'Essay', day: '2026-12-04', start: 600 })
+    expect(beforeMove).toEqual(task)
+    store.restoreTask(beforeMove!)
+    expect(store.getTasksForDay('2026-12-03')).toEqual([task])
+  })
+
+  it('undoes a tick, putting a task with no day back to no day', () => {
+    store.addTask({ title: 'Someday' })
+    const [task] = store.getTasksForDay(today())
+
+    const before = store.toggleTask(task.id)
+    expect(store.getDoneTasks()[0]).toMatchObject({ title: 'Someday', day: today() })
+    store.restoreTask(before!)
+
+    expect(store.getDoneTasks()).toEqual([])
+    expect(store.getTasksForDay(today())).toEqual([task])
+    expect(task.day).toBeUndefined()
+  })
+
+  it('brings back a deleted task with the same id', () => {
+    store.addTask({ title: 'Oops', day: '2026-12-03' })
+    const [task] = store.getTasksForDay('2026-12-03')
+
+    const before = store.deleteTask(task.id)
+    expect(store.getTasksForDay('2026-12-03')).toEqual([])
+    store.restoreTask(before!)
+
+    expect(store.getTasksForDay('2026-12-03')).toEqual([task])
+    expect(store.deleteTask('no-such-id')).toBeUndefined()
+  })
+})

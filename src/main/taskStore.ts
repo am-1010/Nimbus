@@ -10,9 +10,15 @@ export interface TaskStore {
   searchTasks(query: string): Task[]
   getDoneTasks(): Task[]
   addTask(input: NewTaskInput): void
-  updateTask(id: string, input: NewTaskInput): void
-  toggleTask(id: string): void
-  deleteTask(id: string): void
+  /** These three return the task as it was before, so the change can be undone. */
+  updateTask(id: string, input: NewTaskInput): Task | undefined
+  toggleTask(id: string): Task | undefined
+  deleteTask(id: string): Task | undefined
+  /**
+   * Puts a task back as `task` describes it: undoes a change, or brings back a
+   * task deleted since the app started (with its Canvas link, if it had one).
+   */
+  restoreTask(task: Task): void
 }
 
 interface TaskRow {
@@ -28,6 +34,8 @@ interface TaskRow {
   due_day: string | null
   due_min: number | null
   url: string | null
+  connection_id: string | null
+  external_id: string | null
 }
 
 function toTask(r: TaskRow): Task {
@@ -54,6 +62,12 @@ function toTask(r: TaskRow): Task {
  * database.
  */
 export function openTaskStore(db: Database.Database): TaskStore {
+  // Tasks deleted while the app is open, exactly as they were stored, so Undo
+  // can bring them back with everything (such as their Canvas link)
+  const deleted = new Map<string, TaskRow>()
+
+  const rowOf = (id: string): TaskRow | undefined =>
+    db.prepare('SELECT * FROM task WHERE id = ?').get(id) as TaskRow | undefined
   function hasColumn(table: string, column: string): boolean {
     const cols = db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]
     return cols.some((c) => c.name === column)
@@ -239,7 +253,8 @@ export function openTaskStore(db: Database.Database): TaskStore {
 
     // Replaces the editable fields. Done state is left alone. A done task keeps
     // its day if the date is cleared, so it doesn't vanish from the Done List
-    updateTask(id: string, input: NewTaskInput): void {
+    updateTask(id: string, input: NewTaskInput): Task | undefined {
+      const before = rowOf(id)
       db.prepare(
         `UPDATE task SET
                 title = @title,
@@ -256,20 +271,25 @@ export function openTaskStore(db: Database.Database): TaskStore {
         start: input.start ?? null,
         end: input.end ?? null
       })
+      return before && toTask(before)
     },
 
     // done_at is milliseconds (Date.now()). Completing a task with no day files it
     // under today, so it stays visible in the Done list instead of vanishing
-    toggleTask(id: string): void {
+    toggleTask(id: string): Task | undefined {
+      const before = rowOf(id)
       db.prepare(
         `Update task SET
                     day = CASE WHEN done_at IS NULL THEN COALESCE(day, date('now', 'localtime')) ELSE day END, 
                     done_at = CASE WHEN done_at IS NULL THEN ? ELSE NULL END 
                 WHERE id = ?`
       ).run(Date.now(), id)
+      return before && toTask(before)
     },
 
-    deleteTask(id: string): void {
+    deleteTask(id: string): Task | undefined {
+      const before = rowOf(id)
+      if (before) deleted.set(id, before)
       db.transaction(() => {
         db.prepare(
           `INSERT OR IGNORE INTO dismissed (connection_id, external_id)
@@ -277,6 +297,39 @@ export function openTaskStore(db: Database.Database): TaskStore {
               WHERE id = ? AND connection_id IS NOT NULL AND external_id IS NOT NULL`
         ).run(id)
         db.prepare('DELETE FROM task WHERE id = ?').run(id)
+      })()
+      return before && toTask(before)
+    },
+
+    restoreTask(task: Task): void {
+      const row = deleted.get(task.id)
+      db.transaction(() => {
+        if (row && !rowOf(task.id)) {
+          const columns = Object.keys(row)
+          db.prepare(
+            `INSERT INTO task (${columns.join(', ')})
+              VALUES (${columns.map((c) => `@${c}`).join(', ')})`
+          ).run(row)
+          // Not dismissed any more, so Canavs keeps it up to date again.
+          db.prepare('DELETE FROM dismissed WHERE connection_id = ? AND external_id = ?').run(
+            row.connection_id,
+            row.external_id
+          )
+          deleted.delete(task.id)
+        }
+        db.prepare(
+          `UPDATE task SET title = @title, notes = @notes, day = @day,
+                  start_min = @start, end_min = @end, done_at = @doneAt
+            WHERE id = @id`
+        ).run({
+          id: task.id,
+          title: task.title,
+          notes: task.notes ?? null,
+          day: task.day ?? null,
+          start: task.start ?? null,
+          end: task.end ?? null,
+          doneAt: task.doneAt ?? null
+        })
       })()
     }
   }

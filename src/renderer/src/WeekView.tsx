@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import type { CSSProperties, FC } from 'react'
+import type { CSSProperties, FC, HTMLAttributes } from 'react'
 import type { CalendarEvent, Task } from '../../shared/types'
 import { addDays, localDay, startOfWeek } from './day'
 import { AllDayChip, EventBlock } from './EventBlock'
@@ -24,6 +24,64 @@ const navButton: CSSProperties = {
   padding: '5px 9px',
   cursor: 'pointer'
 }
+
+const actionButton: CSSProperties = {
+  width: 16,
+  height: 16,
+  padding: 0,
+  border: 'none',
+  borderRadius: 4,
+  background: 'transparent',
+  color: t.text2,
+  font: `400 11px/16px ${t.mono}`,
+  cursor: 'pointer'
+}
+
+/**
+ * Tick and delete buttons in the corner of a task, shown while the pointer is
+ * over it. Pressing them doesn't start a drag or open the editor.
+ */
+const TaskActions: FC<{
+  task: Task
+  onToggle?: (id: string) => void
+  onDelete?: (id: string) => void
+}> = ({ task, onToggle, onDelete }) => (
+  <div
+    onPointerDown={(e) => e.stopPropagation()}
+    onClick={(e) => e.stopPropagation()}
+    style={{
+      position: 'absolute',
+      top: 2,
+      right: 2,
+      display: 'flex',
+      gap: 1,
+      borderRadius: 5,
+      background: t.control,
+      boxShadow: `0 0 0 1px ${t.strokeControl}`
+    }}
+  >
+    {onToggle && (
+      <button
+        aria-label={task.done ? 'Mark incomplete' : 'Mark complete'}
+        title={task.done ? 'Not done' : 'Done'}
+        onClick={() => onToggle(task.id)}
+        style={actionButton}
+      >
+        {task.done ? '↺' : '✓'}
+      </button>
+    )}
+    {onDelete && (
+      <button
+        aria-label="Delete task"
+        title="Delete"
+        onClick={() => onDelete(task.id)}
+        style={actionButton}
+      >
+        ×
+      </button>
+    )}
+  </div>
+)
 
 /** Where a dragged task will land. */
 type Drop =
@@ -87,7 +145,20 @@ export const WeekView: FC<{
   onOpen?: (id: string) => void
   /** Called when a task is dragged somewhere new. A missing day or time clears it. */
   onMove?: (id: string, to: { day?: string; start?: number; end?: number }) => void
-}> = ({ weekStart, today, tasks, undated, events = [], nowMinutes, onOpen, onMove }) => {
+  onToggle?: (id: string) => void
+  onDelete?: (id: string) => void
+}> = ({
+  weekStart,
+  today,
+  tasks,
+  undated,
+  events = [],
+  nowMinutes,
+  onOpen,
+  onMove,
+  onToggle,
+  onDelete
+}) => {
   const todayKey = localDay(today)
   const columns = Array.from({ length: 7 }, (_, i) => {
     const date = addDays(weekStart, i)
@@ -129,6 +200,14 @@ export const WeekView: FC<{
   const gridRef = useRef<HTMLDivElement>(null)
   const trayRef = useRef<HTMLDivElement>(null)
   const [trayOpen, setTrayOpen] = useState(false)
+  // The task under the pointer, which shows its tick and delete buttons.
+  const [hovered, setHovered] = useState<string | null>(null)
+  const hover = (
+    id: string
+  ): Pick<HTMLAttributes<HTMLDivElement>, 'onPointerEnter' | 'onPointerLeave'> => ({
+    onPointerEnter: () => setHovered(id),
+    onPointerLeave: () => setHovered((current) => (current === id ? null : current))
+  })
   const [target, setTarget] = useState<Drop | null>(null)
   const findTask = (id: string): Task | undefined =>
     [...tasks, ...undated].find((item) => item.id === id)
@@ -234,8 +313,10 @@ export const WeekView: FC<{
                   data-task
                   key={task.id}
                   onPointerDown={(e) => startDrag(task.id, e)}
+                  {...hover(task.id)}
                   title={task.title}
                   style={{
+                    position: 'relative',
                     marginTop: 6,
                     padding: '4px 6px',
                     borderRadius: 6,
@@ -252,6 +333,9 @@ export const WeekView: FC<{
                   }}
                 >
                   {task.title}
+                  {hovered === task.id && !drag && (
+                    <TaskActions task={task} onToggle={onToggle} onDelete={onDelete} />
+                  )}
                 </div>
               ))}
             </div>
@@ -316,6 +400,7 @@ export const WeekView: FC<{
                     key={block.task.id}
                     onPointerDown={draggable ? (e) => startDrag(block.task.id, e) : undefined}
                     onClick={draggable ? undefined : () => onOpen?.(block.task.id)}
+                    {...hover(block.task.id)}
                     title={`${block.task.title} · ${fmtRange(block.task.start, block.task.end)}`}
                     style={{
                       position: 'absolute',
@@ -350,6 +435,9 @@ export const WeekView: FC<{
                       <div style={{ marginTop: 2, font: `400 9.5px ${t.mono}`, color: t.text4 }}>
                         {fmt(block.start)}–{fmt(block.end)}
                       </div>
+                    )}
+                    {draggable && hovered === block.task.id && !drag && (
+                      <TaskActions task={block.task} onToggle={onToggle} onDelete={onDelete} />
                     )}
                   </div>
                 )
