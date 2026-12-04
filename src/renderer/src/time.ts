@@ -144,3 +144,12 @@ export function moveBlock(
   const newStart = Math.min(Math.max(snapped, 0), DAY_MIN - SNAP_MIN)
   return { start: newStart, end: newStart + length }
 }
+
+/**
+ * When a block ends after its bottom edge is dragged by `deltaMin` minutes. Snaps
+ * to 15 minutes, eeps the block at least 15 minutes long, and stops at midnight.
+ */
+export function resizeBlock(start: number, end: number, deltaMin: number): number {
+  const snapped = Math.round((end + deltaMin) / SNAP_MIN) * SNAP_MIN
+  return Math.min(Math.max(snapped, start + SNAP_MIN), DAY_MIN)
+}

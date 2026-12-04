@@ -3,8 +3,9 @@ import type { CSSProperties, FC, HTMLAttributes } from 'react'
 import type { CalendarEvent, Task } from '../../shared/types'
 import { addDays, localDay, startOfWeek } from './day'
 import { AllDayChip, EventBlock } from './EventBlock'
+import { ResizeHandle } from './ResizeHandle'
 import { dropHighlight, eyebrow, laneBox, t } from './theme'
-import { blocksForDay, fmt, fmtRange, isBlocked, layoutLanes, moveBlock } from './time'
+import { blocksForDay, fmt, fmtRange, isBlocked, layoutLanes, moveBlock, resizeBlock } from './time'
 import { useBlockDrag, type BlockDrag } from './useBlockDrag'
 
 const HOUR_PX = 44
@@ -219,6 +220,13 @@ export const WeekView: FC<{
     const header = headerRef.current?.getBoundingClientRect()
     const tray = trayRef.current?.getBoundingClientRect()
     if (!task || !grid || !header) return null
+    // Resizing only changes the end, wherever the pointer goes.
+    if (d.resize) {
+      const column = columns.findIndex((c) => c.key === task.day)
+      if (!isBlocked(task) || column === -1) return null
+      const end = resizeBlock(task.start, task.end, (d.dy / HOUR_PX) * 60)
+      return { kind: 'grid', column, day: columns[column].key, start: task.start, end }
+    }
     if (tray && d.y >= tray.top) return { kind: 'undated' }
 
     // The column under the pointer.
@@ -252,13 +260,15 @@ export const WeekView: FC<{
         if (task.day) onMove?.(task.id, {})
       } else if (to.kind === 'untimed') {
         if (task.day !== to.day || task.start != null) onMove?.(task.id, { day: to.day })
-      } else if (task.day !== to.day || task.start !== to.start) {
+      } else if (task.day !== to.day || task.start !== to.start || task.end !== to.end) {
         onMove?.(task.id, { day: to.day, start: to.start, end: to.end })
       }
     }
   })
   // Only draw the drop preview while a drag is in progress.
   const drop = drag ? target : null
+  // The tray opens so a task can be dropped in it, which a resize never does.
+  const showTray = trayOpen || (drag != null && !drag.resize)
 
   return (
     <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
@@ -436,6 +446,9 @@ export const WeekView: FC<{
                         {fmt(block.start)}–{fmt(block.end)}
                       </div>
                     )}
+                    {draggable && block.task.end <= 24 * 60 && (
+                      <ResizeHandle onPointerDown={(e) => startDrag(block.task.id, e, true)} />
+                    )}
                     {draggable && hovered === block.task.id && !drag && (
                       <TaskActions task={block.task} onToggle={onToggle} onDelete={onDelete} />
                     )}
@@ -500,9 +513,9 @@ export const WeekView: FC<{
           onClick={() => setTrayOpen(!trayOpen)}
           style={{ ...navButton, background: 'transparent', padding: 0 }}
         >
-          {trayOpen || drag ? '▾' : '▴'} No date · {undated.length}
+          {showTray ? '▾' : '▴'} No date · {undated.length}
         </button>
-        {(trayOpen || drag) && (
+        {showTray && (
           <div
             style={{
               display: 'flex',

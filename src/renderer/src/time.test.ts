@@ -9,6 +9,7 @@ import {
   layoutLanes,
   moveBlock,
   railRange,
+  resizeBlock,
   toMinutes
 } from './time'
 
@@ -136,6 +137,23 @@ describe('moveBlock', () => {
 
   it('does not start later than 23:45, but may end past midnight', () => {
     expect(moveBlock(1320, 1380, 500)).toEqual({ start: 1425, end: 1485 })
+  })
+})
+
+describe('resizeBlock', () => {
+  it('moves the end, snapped to 15 minutes', () => {
+    expect(resizeBlock(540, 600, 30)).toBe(630)
+    expect(resizeBlock(540, 600, -20)).toBe(585)
+    expect(resizeBlock(540, 600, 7)).toBe(600)
+  })
+
+  it('keeps the block at least 15 minutes long', () => {
+    expect(resizeBlock(540, 600, -300)).toBe(555)
+  })
+
+  it('stops at midnight', () => {
+    expect(resizeBlock(1380, 1410, 200)).toBe(1440)
+    expect(resizeBlock(1430, 1440, -60)).toBe(1440) // 23:50 can't fit 15 minutes
   })
 })
 

@@ -32,6 +32,7 @@ import type { ReactNode } from 'react'
 import type { CalendarEvent, Connection, NewTaskInput, Task } from '../../shared/types'
 import { ConnectionsView } from './ConnectionsView'
 import { SignedOutBanner } from './SignedOutBanner'
+import { ResizeHandle } from './ResizeHandle'
 import { addDays, dayHeading, localDay } from './day'
 import { AllDayChip, EventBlock } from './EventBlock'
 import { isTyping, shortcutFor } from './keys'
@@ -47,6 +48,7 @@ import {
   fmtRange,
   isBlocked,
   moveBlock,
+  resizeBlock,
   railRange,
   toMinutes,
   fmtDuration
@@ -498,7 +500,9 @@ const TimeBlock: React.FC<{
   /** Its column when it overlaps an event or another task. Full width if left out. */
   lane?: Lane
   onPointerDown?: (event: React.PointerEvent<HTMLElement>) => void
-}> = ({ task, startHour, current, dragging, preview, lane, onPointerDown }) => {
+  /** Pressing the bottom edge, to change the block's length. */
+  onResizeStart?: (event: React.PointerEvent<HTMLElement>) => void
+}> = ({ task, startHour, current, dragging, preview, lane, onPointerDown, onResizeStart }) => {
   if (!isBlocked(task)) return null
   const duration = task.end - task.start
   const top = ((task.start - startHour * 60) / 60) * HOUR_PX
@@ -550,6 +554,7 @@ const TimeBlock: React.FC<{
           {fmtRange(task.start, task.end)}
         </div>
       )}
+      {onResizeStart && task.end <= 24 * 60 && <ResizeHandle onPointerDown={onResizeStart} />}
     </div>
   )
 }
@@ -566,6 +571,7 @@ const DayRail: React.FC<{
   /** Where the dragged task would land, drawn as a highlighted block. */
   preview?: Task
   onBlockPointerDown?: (id: string, event: React.PointerEvent<HTMLElement>) => void
+  onBlockResizeStart?: (id: string, event: React.PointerEvent<HTMLElement>) => void
   /** Today's timed calendar events. */
   eventBlocks?: DayBlock<CalendarEvent>[]
   /** Today's all-day calendar events, shown above the hours. */
@@ -579,6 +585,7 @@ const DayRail: React.FC<{
   draggingId,
   preview,
   onBlockPointerDown,
+  onBlockResizeStart,
   eventBlocks = [],
   allDay = []
 }) => {
@@ -708,6 +715,7 @@ const DayRail: React.FC<{
             lane={lanes.get(task.id)}
             dragging={draggingId === task.id}
             onPointerDown={(e) => onBlockPointerDown?.(task.id, e)}
+            onResizeStart={(e) => onBlockResizeStart?.(task.id, e)}
           />
         ))}
 
@@ -1173,6 +1181,12 @@ export const TodayView: React.FC<TodayViewProps> = ({
   const todayDropTarget = (d: BlockDrag): TodayDrop | null => {
     const task = findTodayTask(d.id)
     if (!task) return null
+    // Resizing only changes the end, wherever the pointer goes.
+    if (d.resize) {
+      if (!isBlocked(task)) return null
+      const end = resizeBlock(task.start, task.end, (d.dy / HOUR_PX) * 60)
+      return { kind: 'rail', start: task.start, end }
+    }
     const grid = railGridRef.current?.getBoundingClientRect()
     if (grid && d.x >= grid.left && d.x <= grid.right) {
       // A block dragged along the timeline moves by as far as it was dragged.
@@ -1204,7 +1218,7 @@ export const TodayView: React.FC<TodayViewProps> = ({
       const day = task.day ? today : undefined
       if (to.kind === 'unscheduled') {
         if (task.start != null || task.day !== day) moveTask(task.id, { day })
-      } else if (to.start !== task.start || task.day !== today) {
+      } else if (to.start !== task.start || to.end !== task.end || task.day !== today) {
         moveTask(task.id, { day: today, start: to.start, end: to.end })
       }
     }
@@ -1708,6 +1722,7 @@ export const TodayView: React.FC<TodayViewProps> = ({
               : undefined
           }
           onBlockPointerDown={(id, e) => dragTask('rail', id, e)}
+          onBlockResizeStart={(id, e) => startDrag(id, e, true)}
           eventBlocks={blocksForDay(events, localDay(date), localDay(addDays(date, -1)))}
           allDay={events.filter((event) => event.day === localDay(date) && event.start == null)}
         />

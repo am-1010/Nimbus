@@ -14,6 +14,8 @@ export interface BlockDrag {
   y: number
   /** Width of the element the block sits in (its day column), measured when the drag began. */
   columnWidth: number
+  /** True when the block's bottom edge is being dragged, to change its length. */
+  resize: boolean
 }
 
 /**
@@ -30,7 +32,7 @@ export function useBlockDrag(options: {
   onDragMove?: (drag: BlockDrag) => void
 }): {
   drag: BlockDrag | null
-  startDrag: (id: string, event: ReactPointerEvent<HTMLElement>) => void
+  startDrag: (id: string, event: ReactPointerEvent<HTMLElement>, resize?: boolean) => void
 } {
   const [drag, setDrag] = useState<BlockDrag | null>(null)
 
@@ -40,7 +42,7 @@ export function useBlockDrag(options: {
     latest.current = options
   })
 
-  const startDrag = (id: string, event: ReactPointerEvent<HTMLElement>): void => {
+  const startDrag = (id: string, event: ReactPointerEvent<HTMLElement>, resize = false): void => {
     if (event.button !== 0) return // left button only
     event.preventDefault() // don't start selecting text
 
@@ -60,7 +62,7 @@ export function useBlockDrag(options: {
       const dx = e.clientX - startX
       const dy = e.clientY - startY
       if (!current && Math.hypot(dx, dy) < THRESHOLD_PX) return
-      current = { id, dx, dy, x: e.clientX, y: e.clientY, columnWidth }
+      current = { id, dx, dy, x: e.clientX, y: e.clientY, columnWidth, resize }
       setDrag(current)
       latest.current.onDragMove?.(current)
     }

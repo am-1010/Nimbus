@@ -215,7 +215,8 @@ function App(): React.JSX.Element {
           window.api
             .updateTask(id, input)
             .then((before) => {
-              remember('Moved', before)
+              const resized = before?.day === input.day && before?.start === input.start
+              remember(resized ? 'Resized' : 'Moved', before)
               return load()
             })
             .catch((err) => console.error('Failed to move task', err))
