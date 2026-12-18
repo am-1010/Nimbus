@@ -21,8 +21,9 @@ nsis:
   uninstallDisplayName: ${productName}
   createDesktopShortcut: always
 mac:
-  - target: dmg
-    arch: universal
+  target:
+    - target: dmg
+      arch: universal
   x64ArchFiles: '**/better-sqlite3/prebuilds/darwin-*.node'
   identity: '-'
   hardenedRuntime: false
