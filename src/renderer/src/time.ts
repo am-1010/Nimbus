@@ -147,7 +147,7 @@ export function moveBlock(
 
 /**
  * When a block ends after its bottom edge is dragged by `deltaMin` minutes. Snaps
- * to 15 minutes, eeps the block at least 15 minutes long, and stops at midnight.
+ * to 15 minutes, keeps the block at least 15 minutes long, and stops at midnight.
  */
 export function resizeBlock(start: number, end: number, deltaMin: number): number {
   const snapped = Math.round((end + deltaMin) / SNAP_MIN) * SNAP_MIN
